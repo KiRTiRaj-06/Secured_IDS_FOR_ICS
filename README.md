@@ -1,5 +1,63 @@
 # Secure ICS IDS
 
+The [fictional utility training plant](docs/training-plant.md) now includes three
+logical PLCs for a storage tank, pump activity and utility reservoir. Open
+`http://127.0.0.1:8090/plant` for the architecture and live comparisons. These
+generic models share one software DNP3 outstation; they are not independent
+physical controllers or a reactor-control simulation. The company view shows the
+PLC fleet, and MQTT scenarios can target a selected logical PLC in the IDS console.
+Record a new normal baseline after this upgrade because traffic volume has changed.
+
+The [company dashboard](docs/company-dashboard.md) is deployed locally at
+`http://127.0.0.1:8091/` with live simulated DNP3-to-MQTT readings. Sign in using
+the configured viewer account. It now provides a company operations view,
+fresh/stale telemetry, a measurement trend and delivery traces. A bounded FDI
+demonstration was verified on 2 December with local IDS detection and recovery;
+Wazuh indexing remains unverified.
+
+Presentation improvement work: [milestones and acceptance checks](docs/improvement-plan.md).
+The unified console at `http://127.0.0.1:8092/` now provides normal measurement
+flow, a persistent 30-second baseline, scenario comparison, and grouped alert
+investigation. Rebuild with `scripts/start-demo.ps1 -Build` to load the changes.
+Baseline/history evidence is saved under `reports/demonstration`; completed
+scenario reports are linked by launch ID. This implementation still requires a
+fresh full-stack rehearsal; the broker has not yet moved into a higher network zone.
+
+Latest running implementation: [shared process, captures and live attacks](docs/live-flow-implementation.md).
+The separate passive IDS dashboard runs at `http://127.0.0.1:8092/` by default
+when started with the live profile. Sign in with the configured viewer account.
+It reads local evidence and supports an optional read-only Wazuh indexer
+connection; see `docs/setup-wazuh.md`. The dashboard can launch one bounded lab
+scenario at a time using the configured admin password; cancel or a 75-second
+timeout stops the worker. This is not yet a traffic start/stop controller.
+Scenario reports are stored under `reports/live-runs`; matching an alert by
+time alone is not proof of an exact causal relationship.
+
+The NIDS profile now includes a passive Suricata instance at the gateway's
+network namespace, with a packet-volume heuristic in `config/suricata/dmz.rules`.
+Its sensor follower identifies events as `suricata-dmz`. The rule is not a
+block, and this new sensor still requires live rule compilation and detection
+verification. Merge Wazuh rule 100538 and the updated parent rule after checking
+for conflicts; validate with `wazuh-logtest` before use.
+The Compare attack tab compares recent capture rates against a manually
+recorded 30-second normal period. Baseline and recent history persist on the
+server across page refreshes; rate changes remain heuristics. Recent packet
+evidence is displayed separately from unverified capture-process health.
+The tank and DNP3 stream now share process state; earlier independent-source
+notes describe the previous implementation.
+
+Start the presentation at `http://127.0.0.1:8090/demo` after running
+`.\scripts\start-demo.ps1 -Build`. The console includes fresh/stale readings,
+observed sequence/timestamp evidence, logical paths, security events, and a
+guided demonstration. See the current
+[requirements and presentation assessment](docs/requirements-and-presentation.md)
+for completed requirements and remaining scope.
+
+Current review and verification status:
+[16 November implementation report](docs/review-2026-11-16.md).
+This supersedes earlier notes that live DNP3 function signatures were absent:
+they are now added to the rule source and await Docker/Suricata validation.
+
 This is an isolated laptop-based ICS security laboratory. It combines a simulated tank and soft PLC, a DNP3 master/outstation path, MQTT telemetry, ML dataset scoring, signature-based network monitoring, and Wazuh alert ingestion. It must only be used with the included simulated services and offline datasets.
 
 ## Requirements
@@ -8,8 +66,50 @@ This is an isolated laptop-based ICS security laboratory. It combines a simulate
 - Git.
 - Internet access for the first image and Python dependency download.
 
-The base Compose network is internal to the lab. The optional HMI profile publishes
-only `127.0.0.1:8090`, so it is reachable from this laptop but not the LAN.
+The OT Compose network is internal to the lab. The HMI and authenticated
+read-only gateway publish `127.0.0.1:8090` and `127.0.0.1:8091`, so they are
+reachable from this laptop but not the LAN.
+
+## Purdue model overview
+
+Use [the Purdue flow diagram](docs/purdue-flow.svg) when introducing the
+demonstration. It shows the Level 0/1 simulated process and soft PLC, Level 2
+broker/HMI/passive sensor, Level 3 DNP3 polling gateway, Level 3.5 read-only
+boundary, and the local-only Level 4/5 dashboard view. The levels are a logical
+lab mapping; they are not separate physical networks or industrial equipment.
+
+The three security points are:
+
+1. **Level 2 OT sensor:** live Suricata signatures observe MQTT command-topic
+   traffic and DNP3 traffic at the lab relay. Zeek/ICSNPP adds deeper DNP3
+   parsing to offline PCAP analysis. The current live sensor does not yet
+   identify each DNP3 function code or run the dataset model on live packets.
+2. **Level 3.5 DMZ gateway:** subscribes to telemetry and serves read-only JSON;
+   it has no process-control route. It applies JWT authentication, role checks,
+   request limits, and security-event logging.
+3. **Level 4/5 dashboard:** authenticated viewer/admin login, role-aware status,
+   browser security headers, and read-only telemetry. It is intentionally bound
+   to the laptop loopback address; Level 5 is a presentation tier, not a public
+   internet deployment.
+
+For the live sequence and Wazuh searches, use
+[`docs/presentation-runbook.md`](docs/presentation-runbook.md).
+
+## Configure the local dashboard
+
+Create a local environment file and replace the example secret and both example
+passwords before starting the dashboard. Keep `.env` private and do not include
+it in screenshots or source control.
+
+```powershell
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+notepad .env
+```
+
+Paste the generated value into `JWT_SECRET`; set distinct viewer and admin
+passwords of at least 12 characters. Leave the dashboard port at `8091` for the
+commands below.
 
 ## Live laptop lab: process and HMI
 
@@ -19,25 +119,29 @@ The HMI can only toggle a simulated inlet and pump. It cannot reach real PLCs
 or issue DNP3 commands. The process publishes `tank_level_pct` through the
 same MQTT topic the IDS already monitors.
 
-Run from PowerShell:
+Run from PowerShell after configuring `.env` above:
 
 ```powershell
 docker compose build
-docker compose --profile live up -d mosquitto detector process-simulator hmi
-Start-Process http://localhost:8090
-docker compose logs -f process-simulator detector
+docker compose --profile live --profile dnp3-live --profile nids up -d --build
+Start-Process http://127.0.0.1:8090/demo
+Start-Process http://127.0.0.1:8091
+docker compose --profile live --profile dnp3-live --profile nids logs -f process-simulator dnp3-live-gateway it-ot-gateway
 ```
 
-Use the two controls in the HMI and watch the level change. The normal process
-should not create IDS alerts. To stop this live slice:
+Use the two controls in the local HMI at `http://127.0.0.1:8090/` and watch the
+simulated level change. Sign in to the remote dashboard using the viewer account
+configured in `.env`. The gateway dashboard is read-only, including for admin.
+To stop the full live demonstration:
 
 ```powershell
-docker compose --profile live down
+docker compose --profile live --profile dnp3-live --profile nids down
 ```
 
-For the presentation, describe this accurately as **Level 0/1 process and
-soft-PLC simulation**, with the HMI at the operator layer. The live DNP3
-master/outstation pair and passive DNP3 network sensor are included below.
+For the presentation, describe this accurately as a **simulated Purdue flow**.
+The process/soft-PLC is simulated, DNP3 is exchanged by a software master and
+outstation, and the HMI and remote dashboard are local views. See the explicit
+live/offline sensor boundary above before describing DNP3 detection.
 
 ## Live MQTT network IDS
 
@@ -53,8 +157,8 @@ docker compose --profile live --profile nids logs -f suricata-live sensor-follow
 
 With the HMI open, toggle an operator control once. The current laboratory rule
 detects the MQTT command topic and creates `SURICATA-9000002`. Add or update the
-Suricata rules in `config/wazuh/local_rules.xml` on the Wazuh manager, restart
-the manager, and search Wazuh for `data.sensor: "suricata"`.
+Wazuh rules from `config/wazuh/local_rules.xml` on the manager, restart the
+manager, and search Wazuh for `data.sensor: "suricata"`.
 
 ## Live DNP3 master/outstation lab
 
@@ -266,16 +370,21 @@ live process simulator uses MQTT only. Offline DNP3 PCAP analysis with Zeek and
 Suricata, dataset scoring, ML alert normalization, and Wazuh ingestion are
 implemented separately; they are not proof of protection for a production site.
 
-## Project progression
+## Current implementation status
 
-1. Demonstrate the isolated MQTT slice and local live HMI/process simulation.
-2. Add a real DNP3 master/outstation and validate normal polling through the DNP3-to-MQTT gateway.
-3. Add live passive monitoring or an in-line DNP3 tap to the DNP3 path; retain PCAP replay as repeatable evidence.
-4. Extend run manifests and scenario evaluation for the complete live demonstration.
+The Purdue flow, local HMI/process, simulated DNP3 master/outstation, passive
+live sensor, offline DNP3 PCAP parser, Level 3.5 read-only gateway, authenticated
+local dashboard, and Wazuh alert path are implemented. Before presenting, start
+the profiles in the first live-lab command and verify the browser views and
+Wazuh ingestion on the machine used for the demonstration. See
+[`docs/implementation-audit.md`](docs/implementation-audit.md) for the exact
+live/offline boundaries and remaining evaluation work.
 
 ## Project files
 
 - `src/gateway.py` and `src/dnp3_adapter.py`: DNP3-to-MQTT gateway boundary.
+- `src/it_ot_gateway.py`: read-only Level 3.5 gateway and authenticated local dashboard.
+- `docs/purdue-flow.svg` and `docs/purdue-flow.mmd`: presentation diagram and editable source.
 - `config/ids-policy.json`: point ranges, maximum change, and rate policy.
 - `scenarios/`: expected alert behavior for each controlled scenario.
 - `src/run_manifest.py` and `src/evaluate_alerts.py`: repeatable experiment evidence and scenario result summaries.

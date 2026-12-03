@@ -14,9 +14,35 @@ Install Wazuh all-in-one on an Ubuntu VM or Linux host using the current officia
    - `data.sensor: suricata` for live MQTT/DNP3 signature observations.
    - `data.sensor: "dnp3-tap"` for the controlled, lab-only unapproved-source scenario.
    - `data.sensor: zeek-icsnpp-dnp3` for offline DNP3 PCAP analysis.
+   - `data.sensor: "it-ot-gateway"` for DMZ rate-limit, scraping, and dashboard-authentication events.
 
 The collector receives only curated alerts by default. Keep raw PCAP and full
 Zeek/Suricata logs on the sensor for evidence and troubleshooting, then forward
 selected summaries after volume and retention needs are measured. The NIDS is
 passive: it observes the Docker lab traffic and does not expose OT services to the
-host LAN or send control traffic.
+host LAN or send control traffic. The authenticated read-only dashboard is
+published on `127.0.0.1:8091` and uses credentials from the project `.env`.
+
+## Optional IDS dashboard indexer connection
+
+After confirming Wazuh ingestion above, create a read-only indexer account for
+the project's alert indices. Place the public CA certificate in the project's
+`output` directory, for example `output/wazuh-ca.pem`. Add the following to the
+private `.env` file, adjusting the HTTPS origin and index pattern to match your
+installation. The origin must be reachable from the dashboard container and
+match the certificate's hostname; `localhost` inside a container refers to that
+container, not the Windows host. Do not commit credentials.
+
+```dotenv
+WAZUH_INDEXER_URL=https://your-indexer-host:9200
+WAZUH_INDEXER_USER=your-read-only-user
+WAZUH_INDEXER_PASSWORD=your-private-password
+WAZUH_CA_FILE=/var/log/ics-ids/wazuh-ca.pem
+WAZUH_ALERT_INDEX=wazuh-alerts-*
+```
+
+Recreate `ids-dashboard` after changing `.env`. The connector validates TLS,
+queries up to 50 indexed `ics_ids` alerts from the last 24 hours every 15 seconds,
+and displays them separately from local alerts. It does not establish that a
+particular local alert was indexed, and it does not provide Wazuh agent or
+manager health. A disconnected connector leaves local monitoring available.

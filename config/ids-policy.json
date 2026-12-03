@@ -2,6 +2,8 @@
   "schema_version": 1,
   "authorized_dnp3_control_sources": ["dnp3-master"],
   "telemetry_points": {
+    "pump_activity_pct": {"minimum": 0.0, "maximum": 100.0, "max_delta": 20.0},
+    "reservoir_level_pct": {"minimum": 0.0, "maximum": 100.0, "max_delta": 20.0},
     "tank_level_pct": {
       "minimum": 0.0,
       "maximum": 100.0,

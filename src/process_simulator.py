@@ -13,8 +13,10 @@ from datetime import datetime, timezone
 from threading import Lock
 from time import sleep
 from uuid import uuid4
+from pathlib import Path
 
 import paho.mqtt.client as mqtt
+from .training_assets import ASSETS, training_signals
 
 
 HOST = os.getenv("MQTT_HOST", "127.0.0.1")
@@ -23,6 +25,7 @@ TELEMETRY_TOPIC = os.getenv("MQTT_TOPIC", "ot/lab/telemetry")
 COMMAND_TOPIC = os.getenv("COMMAND_TOPIC", "ot/lab/command")
 INTERVAL = float(os.getenv("PUBLISH_INTERVAL", "1.0"))
 RUN_ID = os.getenv("RUN_ID", "live-process-" + uuid4().hex[:8])
+STATE_PATH = Path(os.getenv("PLANT_STATE_PATH", "/plant/state.json"))
 
 
 @dataclass
@@ -79,6 +82,10 @@ def next_telemetry() -> dict[str, object]:
             "schema_version": 1,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "run_id": RUN_ID,
+            "asset_id": "PLC-T01",
+            "asset_name": "Storage tank",
+            "unit": "%",
+            "trace_id": f"process:{RUN_ID}:{state.sequence}",
             "sensor": "soft-plc",
             "source": "process-simulator",
             "destination": None,
@@ -103,7 +110,21 @@ def main() -> None:
     try:
         while True:
             telemetry = next_telemetry()
-            client.publish(TELEMETRY_TOPIC, json.dumps(telemetry), qos=1)
+            signals = training_signals(int(telemetry['sequence']))
+            events = [telemetry]
+            for asset in ASSETS[1:]:
+                events.append({**telemetry, 'asset_id': asset['asset_id'],
+                    'asset_name': asset['name'], 'point': asset['point'],
+                    'value': signals[asset['asset_id']], 'process_state': {},
+                    'trace_id': f"process:{RUN_ID}:{asset['asset_id']}:{telemetry['sequence']}"})
+            snapshot = {**telemetry, 'assets': {event['asset_id']: event for event in events}}
+            # Atomic file handoff models the plant input to the software RTU.
+            STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            temporary = STATE_PATH.with_suffix(".tmp")
+            temporary.write_text(json.dumps(snapshot), encoding="utf-8")
+            temporary.replace(STATE_PATH)
+            for event in events:
+                client.publish(TELEMETRY_TOPIC, json.dumps(event), qos=1)
             print(json.dumps({"telemetry": telemetry}), flush=True)
             sleep(INTERVAL)
     finally:

@@ -88,6 +88,9 @@ services:
       MQTT_TOPIC: ot/lab/telemetry
       COMMAND_TOPIC: ot/lab/command
       PUBLISH_INTERVAL: ${PROCESS_INTERVAL:-1.0}
+      PLANT_STATE_PATH: /plant/state.json
+    volumes:
+      - plant-state:/plant
     depends_on:
       mosquitto:
         condition: service_healthy
@@ -112,14 +115,65 @@ services:
         condition: service_healthy
     networks:
       - ot-lab
+      - hmi-local
+    volumes:
+      - ./output:/var/log/ics-ids
+    profiles: ["live"]
+
+  it-ot-gateway:
+    build: .
+    command: ["python", "-m", "ics_ids.it_ot_gateway"]
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_TOPIC: ot/lab/telemetry
+      GATEWAY_HOST: 0.0.0.0
+      GATEWAY_PORT: "8080"
+      ALERT_PATH: /var/log/ics-ids/alerts.jsonl
+      JWT_SECRET: ${JWT_SECRET:-}
+      DASHBOARD_VIEWER_USER: ${DASHBOARD_VIEWER_USER:-viewer}
+      DASHBOARD_VIEWER_PASSWORD: ${DASHBOARD_VIEWER_PASSWORD:-}
+      DASHBOARD_ADMIN_USER: ${DASHBOARD_ADMIN_USER:-admin}
+      DASHBOARD_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${REMOTE_DASHBOARD_PORT:-8091}:8080"
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    networks:
+      - ot-lab
       - hmi-edge
     volumes:
-      - ./output:/var/log/ics-ids:ro
+      - ./output:/var/log/ics-ids
+    restart: unless-stopped
     profiles: ["live"]
+
+  ids-dashboard:
+    build: .
+    command: ["python", "-m", "ics_ids.ids_dashboard"]
+    environment:
+      DASHBOARD_VIEWER_USER: ${DASHBOARD_VIEWER_USER:-viewer}
+      DASHBOARD_VIEWER_PASSWORD: ${DASHBOARD_VIEWER_PASSWORD:-}
+      DASHBOARD_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-}
+      WAZUH_INDEXER_URL: ${WAZUH_INDEXER_URL:-}
+      WAZUH_INDEXER_USER: ${WAZUH_INDEXER_USER:-}
+      WAZUH_INDEXER_PASSWORD: ${WAZUH_INDEXER_PASSWORD:-}
+      WAZUH_CA_FILE: ${WAZUH_CA_FILE:-}
+      WAZUH_ALERT_INDEX: ${WAZUH_ALERT_INDEX:-wazuh-alerts-*}
+    ports:
+      - "127.0.0.1:${IDS_DASHBOARD_PORT:-8092}:8080"
+    volumes:
+      - ./output:/var/log/ics-ids:ro
+      - ./reports:/reports
+    networks:
+      - hmi-local
+      - ot-lab
+    profiles: ["live"]
+    restart: unless-stopped
 
   suricata-live:
     image: jasonish/suricata:8.0.2
-    command: ["-i", "eth0", "-S", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
+    command: ["--set", "app-layer.protocols.dnp3.enabled=yes", "-i", "eth0", "-S", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
     network_mode: "service:mosquitto"
     cap_add:
       - NET_ADMIN
@@ -140,6 +194,7 @@ services:
       SURICATA_EVE_PATH: /sensors/eve.json
       ALERT_PATH: /var/log/ics-ids/alerts.jsonl
       SENSOR_POLL_SECONDS: "0.5"
+      SENSOR_HEARTBEAT_PATH: /var/log/ics-ids/health/mqtt-follower.json
     volumes:
       - ./output/suricata-live:/sensors:ro
       - ./output:/var/log/ics-ids
@@ -148,6 +203,40 @@ services:
         condition: service_started
     networks:
       - ot-lab
+    restart: unless-stopped
+    profiles: ["nids"]
+
+  suricata-dmz-live:
+    image: jasonish/suricata:8.0.2
+    # The gateway has both OT and edge interfaces; eth0 alone may miss HTTP.
+    command: ["--pcap=any", "-S", "/rules/dmz.rules", "--init-errors-fatal", "-l", "/logs"]
+    network_mode: "service:it-ot-gateway"
+    cap_add: [NET_ADMIN, NET_RAW]
+    volumes:
+      - ./config/suricata/dmz.rules:/rules/dmz.rules:ro
+      - ./output/suricata-dmz-live:/logs
+    depends_on:
+      it-ot-gateway:
+        condition: service_started
+    restart: unless-stopped
+    profiles: ["nids"]
+
+  dmz-sensor-follower:
+    build: .
+    command: ["python", "-m", "ics_ids.tail_sensor_logs"]
+    environment:
+      SURICATA_EVE_PATH: /sensors/eve.json
+      ALERT_PATH: /var/log/ics-ids/alerts.jsonl
+      SENSOR_POLL_SECONDS: "0.5"
+      SENSOR_HEARTBEAT_PATH: /var/log/ics-ids/health/dmz-follower.json
+      SENSOR_NAME: suricata-dmz
+    volumes:
+      - ./output/suricata-dmz-live:/sensors:ro
+      - ./output:/var/log/ics-ids
+    depends_on:
+      suricata-dmz-live:
+        condition: service_started
+    networks: [hmi-local]
     restart: unless-stopped
     profiles: ["nids"]
 
@@ -162,8 +251,11 @@ services:
       DNP3_MASTER_ADDRESS: "2"
       DNP3_OUTSTATION_ADDRESS: "1"
       DNP3_POINT_INTERVAL: "2.0"
+      PLANT_STATE_PATH: /plant/state.json
+    volumes:
+      - plant-state:/plant:ro
     networks:
-      - ot-lab
+      - field-lab
     profiles: ["dnp3-live"]
 
   dnp3-tap:
@@ -180,6 +272,7 @@ services:
         condition: service_started
     networks:
       - ot-lab
+      - field-lab
     volumes:
       - ./output:/var/log/ics-ids
     restart: unless-stopped
@@ -187,7 +280,7 @@ services:
 
   suricata-dnp3-live:
     image: jasonish/suricata:8.0.2
-    command: ["-i", "eth0", "-S", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
+    command: ["--set", "app-layer.protocols.dnp3.enabled=yes", "-i", "eth0", "-S", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
     network_mode: "service:dnp3-tap"
     cap_add:
       - NET_ADMIN
@@ -208,6 +301,7 @@ services:
       SURICATA_EVE_PATH: /sensors/eve.json
       ALERT_PATH: /var/log/ics-ids/alerts.jsonl
       SENSOR_POLL_SECONDS: "0.5"
+      SENSOR_HEARTBEAT_PATH: /var/log/ics-ids/health/dnp3-follower.json
     volumes:
       - ./output/suricata-dnp3-live:/sensors:ro
       - ./output:/var/log/ics-ids
@@ -239,6 +333,8 @@ services:
         condition: service_healthy
       dnp3-tap:
         condition: service_started
+    volumes:
+      - ./output:/var/log/ics-ids
     networks:
       - ot-lab
     profiles: ["dnp3-live"]
@@ -257,8 +353,49 @@ services:
       - ot-lab
     profiles: ["dnp3-attack"]
 
+  capture-dnp3:
+    build:
+      context: .
+      dockerfile: Dockerfile.capture
+    network_mode: service:dnp3-tap
+    command: ["-i", "any", "-n", "-s", "0", "-U", "-C", "5", "-W", "4", "-w", "/captures/dnp3.pcap", "tcp", "port", "20000"]
+    cap_add: [NET_RAW, NET_ADMIN]
+    volumes:
+      - ./output/captures:/captures
+    profiles: ["evidence"]
+
+  capture-mqtt:
+    build:
+      context: .
+      dockerfile: Dockerfile.capture
+    network_mode: service:mosquitto
+    command: ["-i", "any", "-n", "-s", "0", "-U", "-C", "5", "-W", "4", "-w", "/captures/mqtt.pcap", "tcp", "port", "1883"]
+    cap_add: [NET_RAW, NET_ADMIN]
+    volumes:
+      - ./output/captures:/captures
+    profiles: ["evidence"]
+
+  capture-dmz:
+    build:
+      context: .
+      dockerfile: Dockerfile.capture
+    network_mode: service:it-ot-gateway
+    # Snapshot includes headers only: avoid retaining login bodies/JWT cookies.
+    command: ["-i", "any", "-n", "-s", "54", "-U", "-C", "5", "-W", "4", "-w", "/captures/dmz.pcap", "tcp", "port", "8080"]
+    cap_add: [NET_RAW, NET_ADMIN]
+    volumes:
+      - ./output/captures:/captures
+    profiles: ["evidence"]
+
 networks:
+  field-lab:
+    internal: true
   ot-lab:
     internal: true
-  # Only the HMI joins this network so Docker can publish its localhost port.
+  # Local operator access, separate from the remote gateway edge network.
+  hmi-local:
+  # The read-only gateway is the only service joining both networks.
   hmi-edge:
+
+volumes:
+  plant-state:

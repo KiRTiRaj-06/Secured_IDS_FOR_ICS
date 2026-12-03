@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 from time import sleep
+import time
 from typing import Any
 
 from .ingest_sensor_logs import alert_from_suricata
@@ -18,6 +19,7 @@ from .ingest_sensor_logs import alert_from_suricata
 EVE_PATH = Path(os.getenv("SURICATA_EVE_PATH", "/sensors/eve.json"))
 ALERT_PATH = Path(os.getenv("ALERT_PATH", "/var/log/ics-ids/alerts.jsonl"))
 POLL_SECONDS = max(0.1, float(os.getenv("SENSOR_POLL_SECONDS", "0.5")))
+HEARTBEAT_PATH = os.getenv("SENSOR_HEARTBEAT_PATH", "")
 
 
 def append_alert(alert: dict[str, Any]) -> None:
@@ -31,6 +33,13 @@ def follow() -> None:
     emitted: set[tuple[str, str]] = set()
     position: int | None = None
     while True:
+        if HEARTBEAT_PATH:
+            try:
+                heartbeat = Path(HEARTBEAT_PATH)
+                heartbeat.parent.mkdir(parents=True, exist_ok=True)
+                heartbeat.write_text(json.dumps({"timestamp": time.time(), "eve_exists": EVE_PATH.is_file()}), encoding="utf-8")
+            except OSError as exc:
+                print(f"sensor follower heartbeat failed: {exc}", flush=True)
         if not EVE_PATH.is_file():
             sleep(POLL_SECONDS)
             continue
@@ -52,6 +61,7 @@ def follow() -> None:
                 alert = alert_from_suricata(event)
                 if alert is None:
                     continue
+                alert['sensor'] = os.getenv('SENSOR_NAME', 'suricata')
                 signature = str(alert["rule_id"])
                 flow_id = str(alert["evidence"].get("flow_id", "unknown"))
                 key = (signature, flow_id)

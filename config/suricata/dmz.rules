@@ -1,0 +1,3 @@
+# Passive network-volume heuristic for the lab gateway HTTP interface. This is
+# a threshold observation, not proof of an attack or successful exploitation.
+alert tcp any any -> any 8080 (msg:"OT LAB boundary high packet volume"; flow:to_server; detection_filter:track by_src,count 100,seconds 2; sid:9000030; rev:1; classtype:attempted-dos;)

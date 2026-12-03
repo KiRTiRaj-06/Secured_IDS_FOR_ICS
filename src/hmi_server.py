@@ -8,12 +8,17 @@ from __future__ import annotations
 
 import json
 import os
+import time
+from pathlib import Path
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from typing import Any
 
 import paho.mqtt.client as mqtt
+from .flow_evidence import receipt, latest_receipts, correlated_receipts
+from .capture_metrics import meter
+from .training_assets import ASSETS, ASSET_BY_ID, asset_id, stream_key
 
 
 HOST = os.getenv("MQTT_HOST", "127.0.0.1")
@@ -25,6 +30,9 @@ HTTP_PORT = int(os.getenv("HMI_PORT", "8080"))
 ALERT_PATH = os.getenv("ALERT_PATH", "/var/log/ics-ids/alerts.jsonl")
 latest: dict[str, Any] = {"connected": False, "message": "Waiting for process telemetry"}
 telemetry_by_source: dict[str, dict[str, Any]] = {}
+received_at: dict[str, float] = {}
+process_progress: dict[str, tuple[object, float]] = {}
+attack_observation: dict[str, Any] = {}
 latest_lock = Lock()
 mqtt_client: mqtt.Client | None = None
 
@@ -40,13 +48,25 @@ def on_message(_client: mqtt.Client, _userdata: object, packet: mqtt.MQTTMessage
     try:
         message = json.loads(packet.payload)
         if isinstance(message, dict):
+            if asset_id(message) not in ASSET_BY_ID:
+                return
+            receipt("process-reference" if message.get('source') == 'process-simulator'
+                    else "L2-hmi-receive", message)
             with latest_lock:
                 latest.clear()
                 latest.update(message)
                 latest["connected"] = True
-                source = str(message.get("source") or message.get("sensor") or "unknown")
+                source = stream_key(message)
                 telemetry_by_source[source] = {**message, "connected": True}
-    except json.JSONDecodeError:
+                received_at[source] = time.monotonic()
+                if message.get('process_sequence') is not None and not message.get('attack_run_id'):
+                    seq = message['process_sequence']
+                    if seq != process_progress.get(source, (None, 0))[0]:
+                        process_progress[source] = (seq, time.monotonic())
+                if message.get("attack_run_id"):
+                    attack_observation.update(run_id=message["attack_run_id"], value=message.get("value"),
+                        sequence=message.get("sequence"), received_at=time.monotonic(), source=source)
+    except (json.JSONDecodeError, UnicodeDecodeError):
         pass
 
 
@@ -57,13 +77,12 @@ PAGE = """<!doctype html>
 <body><div class="bar">ICS Lab HMI - Simulated Tank Process</div><main class="layout"><section class="panel"><div class="meta" id="connection">Connecting to simulator</div><div class="level" id="level">--%</div><div class="tank"><div class="water" id="water"></div></div><p class="meta" id="details">No telemetry received yet.</p></section><section class="panel"><h2>Operator Controls</h2><p class="meta">Commands apply only to the Docker lab process simulator.</p><div class="control"><span>Inlet valve</span><button class="switch" id="inlet" onclick="toggle('set_inlet','inlet')">Loading</button></div><div class="control"><span>Transfer pump</span><button class="switch" id="pump" onclick="toggle('set_pump','pump')">Loading</button></div><p class="status" id="result"></p></section></main><script>
 let process={};async function refresh(){try{const r=await fetch('/api/state');process=await r.json();const p=process.process_state||{};const level=Number(process.value);document.getElementById('connection').textContent=process.connected?'Live MQTT telemetry':'Waiting for process telemetry';document.getElementById('level').textContent=Number.isFinite(level)?level.toFixed(1)+'%':'--%';document.getElementById('water').style.height=(Number.isFinite(level)?level:0)+'%';document.getElementById('details').textContent='Sequence: '+(process.sequence??'--')+' | Updated: '+(process.timestamp??'--');button('inlet',!!p.inlet_open);button('pump',!!p.pump_enabled)}catch(e){document.getElementById('connection').textContent='HMI connection unavailable'}}function button(id,on){const b=document.getElementById(id);b.textContent=on?'ON':'OFF';b.classList.toggle('active',on)}async function toggle(command,id){const key=id==='inlet'?'inlet_open':'pump_enabled';const value=!(process.process_state||{})[key];const r=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command,value})});const answer=await r.json();document.getElementById('result').textContent=answer.accepted?'Command sent to soft PLC.':answer.reason}refresh();setInterval(refresh,1000);</script></body></html>"""
 
-DEMO_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ICS IDS Console</title><style>:root{font-family:Arial,sans-serif;color:#172a31;background:#edf2f3}*{box-sizing:border-box}body{margin:0}.bar{background:#163b4a;color:#fff;padding:15px 24px;display:flex;justify-content:space-between;align-items:center}.bar a{color:#fff;text-decoration:none;border:1px solid #81b7bc;padding:7px 10px;border-radius:4px}.wrap{max-width:1180px;margin:24px auto;padding:0 18px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.panel{background:#fff;border:1px solid #c5d5d9;border-radius:6px;padding:18px}.kicker{color:#567078;font-size:12px;font-weight:700;text-transform:uppercase}.value{font-size:30px;font-weight:700;margin-top:7px}.muted{color:#60757c;font-size:13px}.wide{margin-top:14px}.path{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;align-items:center;text-align:center}.node{border:1px solid #b8cbd0;padding:12px 6px;border-radius:5px;background:#f8fbfb;font-size:13px;font-weight:700}.arrow{color:#2d8384;font-size:22px}.alerts{display:grid;gap:8px;max-height:360px;overflow:auto}.alert{border-left:5px solid #d4a332;background:#f8faf9;padding:10px 12px}.alert.high{border-left-color:#c24848}.alert.medium{border-left-color:#d08a32}.rule{font-weight:700}.scenario{display:grid;grid-template-columns:28px 1fr;gap:9px;padding:11px 0;border-top:1px solid #deeaec}.scenario:first-child{border-top:0}.step{height:24px;width:24px;border-radius:50%;background:#245468;color:#fff;text-align:center;line-height:24px;font-size:12px;font-weight:700}@media(max-width:760px){.grid{grid-template-columns:1fr}.path{grid-template-columns:1fr}.arrow{transform:rotate(90deg)}}</style></head><body><header class="bar"><strong>ICS IDS Demonstration Console</strong><a href="/">Open HMI</a></header><main class="wrap"><section class="grid"><article class="panel"><div class="kicker">Soft PLC tank</div><div class="value" id="process">Waiting</div><div class="muted" id="processMeta">No process telemetry</div></article><article class="panel"><div class="kicker">DNP3 analog input 0</div><div class="value" id="dnp3">Waiting</div><div class="muted" id="dnp3Meta">No DNP3 gateway telemetry</div></article><article class="panel"><div class="kicker">Recent IDS events</div><div class="value" id="count">0</div><div class="muted" id="countMeta">No alerts in the local feed</div></article></section><section class="panel wide"><div class="kicker">Live laboratory path</div><div class="path"><div class="node">Soft PLC / HMI</div><div class="arrow">&#8594;</div><div class="node">MQTT + Python IDS</div><div class="arrow">&#8594;</div><div class="node">Wazuh</div></div><div class="path" style="margin-top:10px"><div class="node">DNP3 Master</div><div class="arrow">&#8594;</div><div class="node">DNP3 Tap + Suricata</div><div class="arrow">&#8594;</div><div class="node">DNP3 Outstation</div></div></section><section class="grid wide"><article class="panel"><div class="kicker">Demonstration sequence</div><div class="scenario"><span class="step">1</span><span>Show normal tank behavior in the HMI.</span></div><div class="scenario"><span class="step">2</span><span>Show MQTT command observation in Wazuh.</span></div><div class="scenario"><span class="step">3</span><span>Show live DNP3 traffic through the tap.</span></div><div class="scenario"><span class="step">4</span><span>Run the controlled unapproved-client scenario.</span></div></article><article class="panel" style="grid-column:span 2"><div class="kicker">Latest local IDS alerts</div><div class="alerts" id="alerts"><div class="muted">Loading alerts...</div></div></article></section></main><script>function pct(v){return Number.isFinite(Number(v))?Number(v).toFixed(1)+'%':'Waiting'}function esc(v){const d=document.createElement('div');d.textContent=String(v??'');return d.innerHTML}function telemetry(item,id,meta){document.getElementById(id).textContent=item?pct(item.value):'Waiting';document.getElementById(meta).textContent=item?'Sequence '+(item.sequence??'--')+' | '+(item.timestamp??''):'No telemetry received'}async function refresh(){try{const data=await (await fetch('/api/overview')).json();telemetry(data.telemetry['process-simulator'],'process','processMeta');telemetry(data.telemetry['dnp3-outstation'],'dnp3','dnp3Meta');document.getElementById('count').textContent=data.alerts.length;document.getElementById('countMeta').textContent=data.alerts.length?'Most recent local security events':'No alerts in the local feed';const root=document.getElementById('alerts');root.innerHTML=data.alerts.length?data.alerts.map(a=>'<div class="alert '+esc(a.severity)+'"><div class="rule">'+esc(a.rule_id)+'</div><div>'+esc(a.sensor)+' | '+esc(a.source)+' | '+esc(a.protocol)+'</div><div class="muted">'+esc(a.evidence&&a.evidence.reason||a.evidence&&a.evidence.signature||a.timestamp)+'</div></div>').join(''):'<div class="muted">No local alerts yet.</div>'}catch(e){document.getElementById('alerts').textContent='Console data unavailable'}}refresh();setInterval(refresh,2000);</script></body></html>"""
-
-
 def recent_alerts(limit: int = 20) -> list[dict[str, Any]]:
     try:
         with open(ALERT_PATH, "rb") as stream:
-            content = stream.read()[-524288:]
+            stream.seek(0, 2)
+            stream.seek(max(0, stream.tell() - 524288))
+            content = stream.read()
     except FileNotFoundError:
         return []
     alerts: list[dict[str, Any]] = []
@@ -89,12 +108,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/api/overview":
             with latest_lock:
-                payload = {"telemetry": dict(telemetry_by_source), "alerts": recent_alerts()}
+                now = time.monotonic()
+                payload = {"telemetry": {
+                    source: {**item, "age_seconds": round(now - received_at.get(source, now), 1),
+                             "process_stalled": source in process_progress and now - process_progress[source][1] > 10,
+                             "fresh": now - received_at.get(source, 0) < 10}
+                    for source, item in telemetry_by_source.items()},
+                    "alerts": recent_alerts(), "receipts": latest_receipts(),
+                    "correlation": correlated_receipts(), "traffic": meter.sample(),
+                    "attack_observation": {**attack_observation,
+                        "seconds_since_injection": round(now - attack_observation.get("received_at", now), 1),
+                        "recent_injection": bool(attack_observation) and now - attack_observation["received_at"] < 2},
+                    "assets": ASSETS, "observation": "MQTT messages received at HMI"}
             self.send_json(HTTPStatus.OK, payload)
             return
         if self.path == "/api/state":
             with latest_lock:
-                self.send_json(HTTPStatus.OK, dict(latest))
+                self.send_json(HTTPStatus.OK, dict(telemetry_by_source.get("process-simulator", {"connected": False})))
             return
         if self.path == "/":
             encoded = PAGE.encode("utf-8")
@@ -104,8 +134,16 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(encoded)
             return
+        if self.path == '/plant':
+            encoded = Path(__file__).with_name('training_plant.html').read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+            return
         if self.path == "/demo":
-            encoded = DEMO_PAGE.encode("utf-8")
+            encoded = Path(__file__).with_name("presentation.html").read_bytes()
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(encoded)))
@@ -120,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if size > 1024:
+            if not 0 < size <= 1024:
                 raise ValueError("command body is too large")
             command = json.loads(self.rfile.read(size))
             if not isinstance(command, dict) or command.get("command") not in {"set_pump", "set_inlet"} or not isinstance(command.get("value"), bool):

@@ -1,7 +1,20 @@
-# Laboratory-only rule. This detects DNP3 traffic arriving from any source that
-# the lab policy has not separately authorized. Set HOME_NET for your own lab.
-alert tcp any any -> any 20000 (msg:"OT LAB DNP3 traffic observed"; flow:to_server,established; sid:9000001; rev:1; classtype:protocol-command-decode;)
+# Laboratory visibility rule: observing DNP3 alone does not imply an attack.
+alert tcp any any -> any 20000 (msg:"OT LAB DNP3 traffic observed"; flow:to_server,established; threshold:type limit,track by_src,count 1,seconds 60; sid:9000001; rev:2; classtype:protocol-command-decode;)
 
 # MQTT commands should not be published by the telemetry gateway. The gateway
 # publishes only to ot/lab/telemetry, not to this command topic.
 alert tcp any any -> any 1883 (msg:"OT LAB MQTT command topic string observed"; flow:to_server,established; content:"ot/lab/command"; nocase; sid:9000002; rev:1; classtype:attempted-admin;)
+
+# Read-only polling policy: these application operations require investigation
+# even from the approved polling master. SELECT is FC3, WRITE is FC2.
+alert tcp any any -> any 20000 (msg:"OT LAB DNP3 cold restart violates read-only policy"; flow:to_server,established; dnp3_func:cold_restart; sid:9000013; rev:1; classtype:attempted-admin;)
+alert tcp any any -> any 20000 (msg:"OT LAB DNP3 warm restart violates read-only policy"; flow:to_server,established; dnp3_func:warm_restart; sid:9000014; rev:1; classtype:attempted-admin;)
+alert tcp any any -> any 20000 (msg:"OT LAB DNP3 WRITE violates read-only policy"; flow:to_server,established; dnp3_func:write; sid:9000015; rev:1; classtype:attempted-admin;)
+alert tcp any any -> any 20000 (msg:"OT LAB DNP3 SELECT violates read-only policy"; flow:to_server,established; dnp3_func:select; sid:9000016; rev:1; classtype:attempted-admin;)
+alert tcp any any -> any 20000 (msg:"OT LAB DNP3 OPERATE violates read-only policy"; flow:to_server,established; dnp3_func:operate; sid:9000017; rev:1; classtype:attempted-admin;)
+alert tcp any any -> any 20000 (msg:"OT LAB DNP3 DIRECT OPERATE violates read-only policy"; flow:to_server,established; dnp3_func:direct_operate; sid:9000018; rev:1; classtype:attempted-admin;)
+alert tcp any any -> any 20000 (msg:"OT LAB DNP3 DIRECT OPERATE NO ACK violates read-only policy"; flow:to_server,established; dnp3_func:direct_operate_nr; sid:9000019; rev:1; classtype:attempted-admin;)
+alert mqtt any any -> any any (msg:"OT LAB MQTT control namespace publish"; flow:to_server,established; mqtt.publish.topic; content:"/control/"; startswith; sid:9000020; rev:1; classtype:attempted-admin;)
+# Packet-volume heuristics, not confirmed DoS. Calibrate against benign captures.
+alert tcp any any -> any 20000 (msg:"OT LAB DNP3 high packet volume"; flow:to_server; detection_filter:track by_src,count 100,seconds 2; sid:9000021; rev:1; classtype:attempted-dos;)
+alert tcp any any -> any 1883 (msg:"OT LAB MQTT high packet volume"; flow:to_server; detection_filter:track by_src,count 100,seconds 2; sid:9000022; rev:1; classtype:attempted-dos;)

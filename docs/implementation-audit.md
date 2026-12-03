@@ -1,39 +1,56 @@
-# Implementation Audit Against the Project Plans
+# Implementation Audit Against the Project Plan
 
-## Completed Core Work
+## Implemented for the laptop demonstration
 
-- Isolated Docker lab with a soft process, MQTT broker, DNP3 outstation, DNP3
-  master/gateway, and localhost-only HMI.
-- Passive network visibility: live Suricata monitoring of MQTT and DNP3 lab
-  traffic, plus offline Zeek with ICSNPP DNP3 and Suricata PCAP analysis.
-- Structured JSONL alerts, Wazuh agent collection, manager rules, and dashboard
-  searches for process, network, and ML evidence.
-- Four controlled detector cases: telemetry replay, false-data/range violation,
-  bounded flood, and a lab-only unapproved DNP3 source event. The latter does
-  not issue a DNP3 control command.
-- Random Forest baselines for the supplied MQTT and DNP3 datasets, with saved
-  classification reports, confusion matrices, feature importance, and accuracy.
-- ATT&CK-for-ICS context for the deterministic replay, false-data, and flood
-  rules, retained as structured alert metadata.
-- A local demo console and reproducible project-evidence report.
+- **Purdue flow presentation:** a shared SVG diagram, editable Mermaid source,
+  local process HMI, DNP3 master/outstation path, and a live demo console that
+  shows telemetry and the logical Level 0–5 route.
+- **Point 1, passive OT IDS:** Suricata live observation of MQTT at the broker
+  and DNP3 traffic at the relay; signature findings are normalized into the
+  shared JSONL alert stream. Zeek/ICSNPP deep DNP3 parsing and control-function
+  analysis are available for offline PCAPs.
+- **Point 2, Level 3.5 gateway:** an MQTT-subscribing, read-only JSON gateway on
+  the OT/dashboard network boundary. It has no command route; it applies JWT
+  authentication, role checks, API rate/scraping thresholds, and emits security
+  alerts.
+- **Point 3, secured dashboard:** local-only authenticated viewer/admin access,
+  read-only telemetry, Content Security Policy, anti-framing and browser
+  security headers, and a logical Level 4/5 display.
+- **Additional pipeline:** process-policy scenarios, MQTT/DNP3 offline Random
+  Forest baselines, offline Zeek/Suricata PCAP analysis, Wazuh integration, and
+  reproducible report/evaluation scripts.
 
-## Remaining Core Evaluation Work
+## Important implementation boundaries
 
-- Run several independent benign and scenario sessions using unique manifests,
-  then generate `reports/experiment-evaluation.md`. This records expected-rule
-  coverage, benign alerts per run, and same-run detection delay.
-- Preserve the produced manifests, alert JSONL, model metrics, PCAPs, and Wazuh
-  screenshots as final-report evidence.
-- State the current boundary honestly: live ML scoring is not implemented because
-  the supplied dataset feature schemas cannot be derived from the small live lab
-  packet streams without a separately validated feature-extraction pipeline.
+- Live DNP3 Suricata detection currently identifies DNP3 traffic at the relay;
+  live function-code-specific restart/write/operate signatures are not yet
+  implemented. Zeek/ICSNPP control-function inspection is offline PCAP analysis.
+- MQTT and DNP3 Random Forest results come from offline dataset scoring. A
+  validated feature extractor that maps live packet captures to those training
+  schemas is not present. No LSTM/CNN model is implemented.
+- Dashboard Levels 4/5 are presentation labels. Both web services bind to
+  loopback on the laptop; there is no public remote access.
+- The gateway applies request limits per source address in process memory. It
+  is a teaching/demo control, not a production gateway or denial-of-service
+  defense.
+- The demo broker configuration is unauthenticated on an internal lab network.
+  Before any broader exposure, implement broker credentials/TLS and review the
+  deployment against the security baseline.
 
-## Deliberately Deferred Stretch Work
+## Remaining work for a defensible final report
 
-- XGBoost comparison, SHAP explanations, and LSTM/CNN sequence models.
-- Production TLS/authentication deployment and MQTT credential management.
-- Real PLCs, real plant traffic, inline blocking, cloud deployment, and multi-site
-  emulation.
+- Start the live profiles and visually check the HMI, DNP3 values, gateway
+  login, read-only dashboard, sensor events, and Wazuh ingestion on the actual
+  laptop. This implementation has not been runtime-tested in this work session.
+- Run repeated, separately identified benign and scenario sessions; save the
+  generated experiment evaluation, model metrics, selected PCAP evidence, and
+  dashboard screenshots.
+- If the project specifically claims live DNP3 function-code signatures or
+  live ML packet scoring, implement and validate those additional pipelines
+  before making the claim.
 
-These items are stretch or future-scope work in the technical plan. They should
-not be represented as implemented without separate data collection and testing.
+## Deferred research extensions
+
+XGBoost/SHAP comparisons, LSTM/CNN sequence models, production PKI/MQTT
+authentication, inline blocking, physical PLCs, public cloud deployment, and
+multi-site emulation remain out of scope for this laptop simulation.

@@ -6,10 +6,13 @@ This is an isolated laboratory device. It does not control physical equipment.
 from __future__ import annotations
 
 import os
+import json
+from pathlib import Path
 from time import sleep
 
 from dnp3_python.dnp3station.outstation_new import MyOutStationNew
 from pydnp3 import opendnp3
+from .training_assets import ASSETS
 
 
 HOST = os.getenv("DNP3_BIND_HOST", "0.0.0.0")
@@ -27,15 +30,24 @@ def main() -> None:
         outstation_id=OUTSTATION_ADDRESS,
     )
     outstation.start()
-    level = 45.0
-    direction = 1.0
+    state_path = Path(os.getenv("PLANT_STATE_PATH", "/plant/state.json"))
     try:
         while True:
-            outstation.apply_update(opendnp3.Analog(value=level), index=0)
-            print(f"DNP3 analog input 0 = {level:.1f}%", flush=True)
-            level += direction * 2.5
-            if level >= 80.0 or level <= 25.0:
-                direction *= -1.0
+            try:
+                plant = json.loads(state_path.read_text(encoding="utf-8"))
+                for asset in ASSETS:
+                    event = plant.get('assets', {}).get(asset['asset_id'])
+                    if event is None and asset['asset_id'] == 'PLC-T01':
+                        event = plant
+                    if event is None:
+                        continue
+                    level, sequence = float(event['value']), int(event['sequence'])
+                    outstation.apply_update(opendnp3.Analog(value=level), index=asset['value_index'])
+                    outstation.apply_update(opendnp3.Analog(value=sequence), index=asset['sequence_index'])
+                    print(json.dumps({'stage': 'L1-outstation', 'asset_id': asset['asset_id'],
+                                      'value': level, 'process_sequence': sequence}), flush=True)
+            except (OSError, ValueError, KeyError) as exc:
+                print(f"Waiting for valid shared plant state: {exc}", flush=True)
             sleep(INTERVAL)
     finally:
         outstation.shutdown()

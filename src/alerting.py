@@ -40,6 +40,7 @@ def write_alert(
         "protocol": event.get("protocol"),
         "scenario": event.get("scenario"),
         "point": event.get("point"),
+        "asset_id": event.get("asset_id"),
         "rule_id": rule_id,
         "severity": severity,
         "evidence": evidence,

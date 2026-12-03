@@ -33,6 +33,8 @@ def alert_from_suricata(event: dict[str, Any]) -> dict[str, Any] | None:
 
 
 CONTROL_FUNCTIONS = {
+    "WRITE",
+    "SELECT",
     "OPERATE",
     "DIRECT_OPERATE",
     "DIRECT_OPERATE_NO_ACK",

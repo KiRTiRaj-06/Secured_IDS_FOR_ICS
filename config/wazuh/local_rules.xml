@@ -38,7 +38,7 @@
 
   <rule id="100520" level="6">
     <decoded_as>json</decoded_as>
-    <field name="sensor">^suricata$</field>
+    <field name="sensor" type="pcre2">^suricata(?:-dmz)?$</field>
     <description>Suricata network IDS signature alert</description>
   </rule>
 
@@ -100,5 +100,64 @@
     <if_sid>100526</if_sid>
     <field name="rule_id">^OT-DNP3-UNAUTHORIZED-SOURCE-001$</field>
     <description>DNP3 client originated from an unapproved source</description>
+  </rule>
+
+  <rule id="100528" level="6">
+    <decoded_as>json</decoded_as>
+    <field name="sensor">^it-ot-gateway$</field>
+    <description>IT/OT read-only gateway security event</description>
+  </rule>
+
+  <rule id="100529" level="9">
+    <if_sid>100528</if_sid>
+    <field name="rule_id">^OT-DMZ-API-RATE-001$</field>
+    <description>DMZ dashboard API request limit exceeded</description>
+  </rule>
+
+  <rule id="100530" level="10">
+    <if_sid>100528</if_sid>
+    <field name="rule_id">^OT-DMZ-API-SCRAPING-001$</field>
+    <description>Abnormal request volume against read-only telemetry API</description>
+  </rule>
+
+  <rule id="100531" level="14">
+    <if_sid>100528</if_sid>
+    <field name="rule_id">^OT-DASH-AUTH-BRUTEFORCE-001$</field>
+    <description>Critical: repeated failed remote dashboard logins</description>
+  </rule>
+  <rule id="100532" level="12">
+    <if_sid>100520</if_sid>
+    <field name="rule_id" type="pcre2">^SURICATA-900001[3-9]$</field>
+    <description>DNP3 control function violates lab read-only polling policy</description>
+  </rule>
+  <rule id="100533" level="10">
+    <if_sid>100520</if_sid>
+    <field name="rule_id">^SURICATA-9000020$</field>
+    <description>MQTT publish to monitored control namespace</description>
+  </rule>
+  <rule id="100534" level="9">
+    <if_sid>100520</if_sid>
+    <field name="rule_id" type="pcre2">^SURICATA-900002[12]$</field>
+    <description>OT protocol packet volume exceeded lab threshold</description>
+  </rule>
+  <rule id="100535" level="10">
+    <if_sid>100500</if_sid>
+    <field name="rule_id">^OT-STALE-001$</field>
+    <description>Plant sequence stalled while DNP3 telemetry forwarding continues</description>
+  </rule>
+  <rule id="100536" level="10">
+    <if_sid>100500</if_sid>
+    <field name="rule_id">^OT-LINK-LOSS-001$</field>
+    <description>No DNP3-derived telemetry observed for over 15 seconds</description>
+  </rule>
+  <rule id="100537" level="3">
+    <if_sid>100500</if_sid>
+    <field name="rule_id">^OT-LINK-RECOVERED-001$</field>
+    <description>DNP3-derived telemetry forwarding recovered</description>
+  </rule>
+  <rule id="100538" level="9">
+    <if_sid>100520</if_sid>
+    <field name="rule_id">^SURICATA-9000030$</field>
+    <description>Boundary HTTP packet volume exceeded lab threshold</description>
   </rule>
 </group>

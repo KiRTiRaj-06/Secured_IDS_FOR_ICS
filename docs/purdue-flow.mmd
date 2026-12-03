@@ -1,0 +1,40 @@
+flowchart LR
+  subgraph L0["LEVEL 0 · Process"]
+    TANK["Simulated tank"]
+  end
+  subgraph L1["LEVEL 1 · Control"]
+    PLC["Soft PLC"]
+    OUT["DNP3 outstation"]
+  end
+  subgraph L2["LEVEL 2 · Supervisory and OT monitoring"]
+    MQTT["MQTT broker"]
+    HMI["Local HMI · read/write to simulated process"]
+    NIDS["POINT 1 · Passive NIDS\nSuricata live signatures\nZeek/ICSNPP offline deep parsing"]
+    TAP["Transparent DNP3 TCP relay"]
+  end
+  subgraph L3["LEVEL 3 · Operations"]
+    MASTER["DNP3 master + MQTT telemetry gateway"]
+  end
+  subgraph L35["LEVEL 3.5 · IT/OT DMZ"]
+    DMZ["POINT 2 · Read-only JSON gateway\nJWT · roles · request controls\nNo command route"]
+  end
+  subgraph L45["LEVELS 4/5 · Enterprise and remote-view simulation"]
+    DASH["POINT 3 · Authenticated dashboard\nLocalhost-only demonstration"]
+  end
+  SIEM["Wazuh · alert search and correlation"]
+
+  TANK --> PLC
+  PLC -->|"process telemetry"| MQTT
+  OUT <-->|"DNP3 request / response"| TAP
+  TAP <-->|"forwarded to master"| MASTER
+  TAP -. "passive observation" .-> NIDS
+  MASTER -->|"normalized telemetry"| MQTT
+  MQTT --> HMI
+  MQTT --> NIDS
+  MQTT -. "read-only telemetry copy" .-> DMZ
+  DMZ -->|"sanitized JSON"| DASH
+  NIDS -. "curated security alerts" .-> SIEM
+  DMZ -. "auth / rate-limit alerts" .-> SIEM
+
+  classDef security fill:#e5f4ee,stroke:#16836c,color:#123d35,stroke-width:2px
+  class NIDS,DMZ,DASH security
