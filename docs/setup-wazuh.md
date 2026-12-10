@@ -46,3 +46,11 @@ queries up to 50 indexed `ics_ids` alerts from the last 24 hours every 15 second
 and displays them separately from local alerts. It does not establish that a
 particular local alert was indexed, and it does not provide Wazuh agent or
 manager health. A disconnected connector leaves local monitoring available.
+
+## Enterprise access proxy denial
+
+The Caddy route allowlist returns HTTP 403 for requests outside the enterprise viewer surface. Only that fallback writes a structured event to the existing Windows output/alerts.jsonl file. The client receives the same X-Request-ID that the proxy records. The alert identifies a denied route. It does not identify an authenticated user or establish malicious intent.
+
+Run scripts/check-enterprise-segmentation.ps1 from PowerShell. It checks guest 401, fresh authorized telemetry, restricted-route 403, IT-to-RTU isolation, and exactly one local alert matching the denied response ID.
+
+On the Wazuh manager, merge rule 100539 from config/wazuh/local_rules.xml into the active manager local rules, after checking the ID is free. Test a fresh complete JSONL denial using /var/ossec/bin/wazuh-logtest and confirm rule 100539. Apply the rule using the manager's normal restart procedure and rerun the check while the WSL agent is connected. In the Wazuh dashboard filter for rule.id:100539 and match data.request_id to the test output. The WSL agent needs its existing JSON localfile input only. If it reports disconnected, check that the manager VM is running and accepts its configured agent TCP connection.

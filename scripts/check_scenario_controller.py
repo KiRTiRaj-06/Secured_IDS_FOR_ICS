@@ -29,6 +29,7 @@ class ScenarioChecks(unittest.TestCase):
 
     def test_reject_cross_origin_and_bad_admin(self):
         class Fake:
+            path = "/api/scenario/start"
             authorized = lambda self: True
             send_json = lambda self, code, payload: setattr(self, 'result', (code, payload))
         old = ids_dashboard.ADMIN_PASSWORD

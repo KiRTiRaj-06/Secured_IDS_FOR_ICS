@@ -1,0 +1,29 @@
+services:
+  mqtt-viewer-broker:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./config/mqtt-viewer.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./config/mqtt-viewer.acl:/mosquitto/config/viewer.acl:ro
+      - ./.secrets/mqtt-viewer.psk:/mosquitto/config/viewer.psk:ro
+    networks:
+      enterprise-it:
+        interface_name: eth0
+      ot-lab:
+        interface_name: eth1
+    sysctls:
+      net.ipv4.ip_forward: "0"
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    restart: unless-stopped
+
+  mqtt-viewer-check:
+    image: eclipse-mosquitto:2
+    profiles: [check]
+    networks: [enterprise-it]
+    volumes:
+      - ./.secrets/mqtt-viewer.psk:/run/viewer.psk:ro
+      - ./scripts/check-mqtt-viewer.sh:/checks/viewer.sh:ro
+    entrypoint: [sh, /checks/viewer.sh]

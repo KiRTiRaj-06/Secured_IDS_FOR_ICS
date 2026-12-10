@@ -1,0 +1,5 @@
+user telemetry-import
+topic write ot/lab/telemetry
+
+user enterprise-viewer
+topic read ot/lab/telemetry

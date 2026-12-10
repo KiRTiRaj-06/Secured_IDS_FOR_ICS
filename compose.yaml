@@ -172,8 +172,9 @@ services:
     restart: unless-stopped
 
   suricata-live:
-    image: jasonish/suricata:8.0.2
-    command: ["--set", "app-layer.protocols.dnp3.enabled=yes", "-i", "eth0", "-S", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
+    build: ./config/suricata
+    image: ics-ids-suricata:et-open
+    command: ["--runmode", "single", "--set", "default-rule-path=/opt/et-open", "--set", "app-layer.protocols.dnp3.enabled=yes", "-i", "eth0", "-s", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
     network_mode: "service:mosquitto"
     cap_add:
       - NET_ADMIN
@@ -207,9 +208,10 @@ services:
     profiles: ["nids"]
 
   suricata-dmz-live:
-    image: jasonish/suricata:8.0.2
+    build: ./config/suricata
+    image: ics-ids-suricata:et-open
     # The gateway has both OT and edge interfaces; eth0 alone may miss HTTP.
-    command: ["--pcap=any", "-S", "/rules/dmz.rules", "--init-errors-fatal", "-l", "/logs"]
+    command: ["--runmode", "single", "--set", "default-rule-path=/opt/et-open", "--pcap=any", "-s", "/rules/dmz.rules", "--init-errors-fatal", "-l", "/logs"]
     network_mode: "service:it-ot-gateway"
     cap_add: [NET_ADMIN, NET_RAW]
     volumes:
@@ -279,8 +281,9 @@ services:
     profiles: ["dnp3-live", "nids"]
 
   suricata-dnp3-live:
-    image: jasonish/suricata:8.0.2
-    command: ["--set", "app-layer.protocols.dnp3.enabled=yes", "-i", "eth0", "-S", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
+    build: ./config/suricata
+    image: ics-ids-suricata:et-open
+    command: ["--runmode", "single", "--set", "default-rule-path=/opt/et-open", "--set", "app-layer.protocols.dnp3.enabled=yes", "-i", "eth0", "-s", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
     network_mode: "service:dnp3-tap"
     cap_add:
       - NET_ADMIN
@@ -329,14 +332,28 @@ services:
       MQTT_PORT: "1883"
       MQTT_TOPIC: ot/lab/telemetry
     depends_on:
-      mosquitto:
-        condition: service_healthy
       dnp3-tap:
         condition: service_started
     volumes:
+      - historian-data:/historian
       - ./output:/var/log/ics-ids
     networks:
       - ot-lab
+    profiles: ["dnp3-live"]
+
+  site-historian:
+    build:
+      context: .
+      dockerfile: Dockerfile.dnp3
+    command: ["python", "-m", "ics_ids.site_historian"]
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_TOPIC: ot/lab/telemetry
+    volumes:
+      - historian-data:/historian
+      - ./output:/var/log/ics-ids
+    networks: [ot-lab]
+    restart: unless-stopped
     profiles: ["dnp3-live"]
 
   dnp3-rogue-master:
@@ -352,6 +369,56 @@ services:
     networks:
       - ot-lab
     profiles: ["dnp3-attack"]
+
+  enterprise-proxy:
+    image: caddy:2-alpine
+    profiles: ["live"]
+    ports:
+      - "127.0.0.1:8443:8443"
+    networks: [enterprise-it, hmi-edge]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+    volumes:
+      - ./config/enterprise.Caddyfile:/etc/caddy/Caddyfile:ro
+      - enterprise-tls:/data
+      - ./output:/lab-output
+    depends_on:
+      - it-ot-gateway
+    restart: unless-stopped
+
+  enterprise-viewer-trust:
+    image: caddy:2-alpine
+    profiles: ["live"]
+    network_mode: none
+    depends_on:
+      - enterprise-proxy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until test -s /data/caddy/pki/authorities/local/root.crt; do sleep 1; done
+        cp /data/caddy/pki/authorities/local/root.crt /trust/root.crt.tmp
+        mv /trust/root.crt.tmp /trust/root.crt
+    volumes:
+      - enterprise-tls:/data:ro
+      - enterprise-viewer-trust:/trust
+
+  it-client:
+    image: python:3.12-slim
+    profiles: ["live"]
+    command: ["python", "/checks/enterprise_viewer.py"]
+    restart: unless-stopped
+    environment:
+      DASHBOARD_VIEWER_USER: ${DASHBOARD_VIEWER_USER:-viewer}
+      DASHBOARD_VIEWER_PASSWORD: ${DASHBOARD_VIEWER_PASSWORD:-}
+    depends_on:
+      enterprise-viewer-trust:
+        condition: service_completed_successfully
+    networks: [enterprise-it]
+    volumes:
+      - enterprise-viewer-trust:/trust:ro
+      - ./scripts/enterprise_viewer.py:/checks/enterprise_viewer.py:ro
+      - ./scripts/check_enterprise_view.py:/checks/check_enterprise_view.py:ro
+    cap_drop: [ALL]
 
   capture-dnp3:
     build:
@@ -388,6 +455,8 @@ services:
     profiles: ["evidence"]
 
 networks:
+  enterprise-it:
+    internal: true
   field-lab:
     internal: true
   ot-lab:
@@ -398,4 +467,7 @@ networks:
   hmi-edge:
 
 volumes:
+  enterprise-tls:
+  enterprise-viewer-trust:
+  historian-data:
   plant-state:

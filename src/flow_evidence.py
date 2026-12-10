@@ -36,7 +36,7 @@ def latest_receipts():
     return result
 
 
-def correlated_receipts():
+def correlated_receipts(trace_id=None):
     """Match the most recently observed publisher trace across bounded file tails."""
     stages = ('L3-mqtt-publish', 'L2-hmi-receive', 'L35-dmz-receive', 'L4-dashboard-api')
     folder = Path(os.getenv('FLOW_DIRECTORY', '/var/log/ics-ids/flow'))
@@ -56,13 +56,24 @@ def correlated_receipts():
                 return rows
         except FileNotFoundError:
             return []
+    if trace_id is not None:
+        matched = {}
+        for stage in ('L3-historian-commit', *stages):
+            matched[stage] = None
+            for asset in ASSET_BY_ID:
+                rows = tail(stage_key(stage, {'asset_id': asset}))
+                row = next((r for r in reversed(rows) if r.get('trace_id') == trace_id), None)
+                if row:
+                    matched[stage] = row
+                    break
+        return {'trace_id': trace_id, 'stages': matched}
     publisher = tail(stages[0])
     if not publisher:
         return {'trace_id': None, 'stages': {}, 'note': 'Waiting for a publisher receipt'}
     origin = publisher[-1]
     trace_id = origin.get('trace_id')
     matched = {stages[0]: origin}
-    for stage in stages[1:]:
+    for stage in ('L3-historian-commit', *stages[1:]):
         row = next((item for item in reversed(tail(stage)) if item.get('trace_id') == trace_id), None)
         matched[stage] = row
     return {'trace_id': trace_id, 'stages': matched,

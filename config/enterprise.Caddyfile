@@ -1,0 +1,54 @@
+{
+    admin off
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+https://enterprise-proxy:8443, https://localhost:8443 {
+    tls internal
+    log
+    log enterprise_denials {
+        no_hostname
+        output file /lab-output/alerts.jsonl {
+            roll_disabled
+        }
+        format filter {
+            wrap json {
+                time_key timestamp
+                time_format rfc3339_nano
+            }
+            fields {
+                request delete
+                resp_headers delete
+            }
+        }
+    }
+    @view {
+        method GET
+        path / /api/telemetry
+    }
+    @session {
+        method POST
+        path /api/login /api/logout
+    }
+    handle @view {
+        reverse_proxy it-ot-gateway:8080
+    }
+    handle @session {
+        reverse_proxy it-ot-gateway:8080
+    }
+    handle {
+        log_name enterprise_denials
+        log_append sensor enterprise-proxy
+        log_append rule_id OT-DMZ-ROUTE-DENIED-001
+        log_append severity medium
+        log_append protocol HTTPS
+        log_append source {http.request.remote.host}
+        log_append destination enterprise-proxy
+        log_append method {http.request.method}
+        log_append path {http.request.uri.path}
+        log_append request_id {http.request.uuid}
+        header X-Request-ID {http.request.uuid}
+        respond "Outside enterprise viewer scope" 403
+    }
+}

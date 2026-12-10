@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from time import sleep
 from uuid import uuid4
 
-import paho.mqtt.client as mqtt
+from .site_historian import connect, record
 from dnp3_python.dnp3station.master_new import MyMasterNew
 from .flow_evidence import receipt
 from .training_assets import ASSETS
@@ -34,9 +34,7 @@ def main() -> None:
         outstation_id=OUTSTATION_ADDRESS,
     )
     dnp3.start()
-    publisher = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="dnp3-mqtt-gateway")
-    publisher.connect(MQTT_HOST, MQTT_PORT, keepalive=30)
-    publisher.loop_start()
+    db = connect()
     sequence = 0
     run_id = "dnp3-live-" + uuid4().hex[:8]
     try:
@@ -65,15 +63,14 @@ def main() -> None:
                         "trace_id": f"{run_id}:{asset['asset_id']}:{sequence}",
                         "trace_stage": "L3-dnp3-to-mqtt",
                     }
-                    publisher.publish(MQTT_TOPIC, json.dumps(event), qos=1)
-                    receipt("L3-mqtt-publish", event)
-                    print(json.dumps({"published": event}), flush=True)
+                    record(db, event)
+                    receipt("L3-historian-commit", event)
+                    print(json.dumps({"stored": event}), flush=True)
                 else:
                     print("DNP3 poll returned no analog value yet", flush=True)
             sleep(POLL_INTERVAL)
     finally:
-        publisher.loop_stop()
-        publisher.disconnect()
+        db.close()
         dnp3.shutdown()
 
 

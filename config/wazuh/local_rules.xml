@@ -127,7 +127,7 @@
   </rule>
   <rule id="100532" level="12">
     <if_sid>100520</if_sid>
-    <field name="rule_id" type="pcre2">^SURICATA-900001[3-9]$</field>
+    <field name="rule_id" type="pcre2">^SURICATA-90000(?:1[3-9]|23)$</field>
     <description>DNP3 control function violates lab read-only polling policy</description>
   </rule>
   <rule id="100533" level="10">
@@ -159,5 +159,12 @@
     <if_sid>100520</if_sid>
     <field name="rule_id">^SURICATA-9000030$</field>
     <description>Boundary HTTP packet volume exceeded lab threshold</description>
+  </rule>
+  <rule id="100539" level="7">
+    <decoded_as>json</decoded_as>
+    <field name="sensor">^enterprise-proxy$</field>
+    <field name="rule_id">^OT-DMZ-ROUTE-DENIED-001$</field>
+    <field name="status">^403$</field>
+    <description>Enterprise access proxy denied a route outside the viewer scope</description>
   </rule>
 </group>

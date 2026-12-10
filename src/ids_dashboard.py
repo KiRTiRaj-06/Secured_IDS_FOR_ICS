@@ -1,4 +1,5 @@
 """Read-only, local IDS dashboard for the isolated demonstration lab."""
+import secrets
 import base64
 import hmac
 import json
@@ -8,8 +9,9 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
+from .packet_window import capture_window
 from .capture_metrics import CaptureMeter
 from .flow_evidence import latest_receipts, correlated_receipts
 from .wazuh_reader import WazuhReader
@@ -94,7 +96,11 @@ def overview():
     for row in receipts.values():
         stamp = epoch(row.get('observed_at'))
         row['fresh'] = stamp is not None and 0 <= time.time() - stamp <= 15
-    return {'traffic': rates, 'receipts': receipts,
+    try:
+        containers = json.loads((ROOT / 'health' / 'containers.json').read_bytes())
+    except (OSError, ValueError):
+        containers = {}
+    return {'containers': containers, 'traffic': rates, 'receipts': receipts,
             'correlation': correlated_receipts(), 'alerts': recent,
             'incidents': incident_summary(recent), 'demonstration': DEMO.snapshot(),
             'scenario_report': report,
@@ -103,6 +109,33 @@ def overview():
             'followers': {name: follower_health(name) for name in ('mqtt', 'dnp3', 'dmz')},
             'points': {'ot': 'Suricata observes DNP3 and MQTT; telemetry rules produce additional alerts.',
                        'boundary': 'Passive boundary Suricata, gateway events, and HTTP header capture; verify live sensor health.'}}
+
+
+SESSION_SECONDS = 8 * 3600
+sessions = {}
+session_lock = threading.Lock()
+
+
+def create_session(role):
+    now = time.monotonic()
+    with session_lock:
+        for key in [key for key, (_, expiry) in sessions.items() if expiry <= now]:
+            del sessions[key]
+        token = secrets.token_urlsafe(32)
+        sessions[token] = (role, now + SESSION_SECONDS)
+    return token
+
+
+def session_role(headers):
+    token = headers.get('Authorization', '').removeprefix('Bearer ')
+    if not headers.get('Authorization', '').startswith('Bearer '):
+        return None
+    with session_lock:
+        role, expiry = sessions.get(token, (None, 0))
+        if expiry > time.monotonic():
+            return role
+        sessions.pop(token, None)
+    return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -116,9 +149,6 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if not self.authorized():
-            self.send_json(HTTPStatus.UNAUTHORIZED, {'error': 'Viewer login required'})
-            return
         host = self.headers.get('Host', '')
         origin = self.headers.get('Origin', '')
         parsed = urlsplit(origin)
@@ -132,12 +162,44 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 1024:
                 raise ValueError('Invalid request size')
             body = json.loads(self.rfile.read(size))
-            if not isinstance(body, dict) or not isinstance(body.get('admin_password'), str):
+            if not isinstance(body, dict):
                 raise ValueError('Invalid request')
-            if len(ADMIN_PASSWORD) < 12 or not hmac.compare_digest(body['admin_password'].encode(), ADMIN_PASSWORD.encode()):
-                self.send_json(HTTPStatus.FORBIDDEN, {'error': 'Administrator authorization failed'})
-                return
             path = urlsplit(self.path).path
+            if path == '/api/login':
+                requested = body.get('role')
+                password = body.get('password')
+                expected = {'admin': ADMIN_PASSWORD, 'viewer': PASSWORD}.get(requested, '')
+                if (len(expected) < 12 or not isinstance(password, str)
+                        or not hmac.compare_digest(expected.encode(), password.encode())):
+                    self.send_json(HTTPStatus.UNAUTHORIZED, {'error': 'Sign-in failed'})
+                    return
+                self.send_json(HTTPStatus.OK, {'token': create_session(requested), 'role': requested})
+                return
+            if path == '/api/logout':
+                with session_lock:
+                    sessions.pop(self.headers.get('Authorization', '').removeprefix('Bearer '), None)
+                self.send_json(HTTPStatus.OK, {})
+                return
+            role = session_role(self.headers)
+            if not role and not self.authorized():
+                self.send_json(HTTPStatus.UNAUTHORIZED, {'error': 'Sign in to BridgeWatch'})
+                return
+            # Preserve existing Basic-authenticated API clients during migration.
+            legacy_password = body.get('admin_password')
+            legacy_admin = (role is None and isinstance(legacy_password, str) and len(ADMIN_PASSWORD) >= 12
+                            and hmac.compare_digest(legacy_password.encode(), ADMIN_PASSWORD.encode()))
+            if role != 'admin' and not legacy_admin:
+                self.send_json(HTTPStatus.FORBIDDEN, {'error': 'Administrator sign-in required'})
+                return
+            if path == '/api/capture':
+                packet_data = capture_window(ROOT / 'captures', body.get('point'))
+                self.send_response(HTTPStatus.OK)
+                self.send_header('Content-Type', 'application/vnd.tcpdump.pcap')
+                self.send_header('Content-Length', str(len(packet_data)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(packet_data)
+                return
             with ACTION_LOCK:
                 if path == '/api/baseline/start':
                     if SCENARIOS.snapshot().get('status') == 'running':
@@ -161,16 +223,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {'error': 'Unable to launch scenario'})
 
     def do_GET(self):
-        if not self.authorized():
-            self.send_response(HTTPStatus.UNAUTHORIZED)
-            self.send_header('WWW-Authenticate', 'Basic realm="ICS IDS lab", charset="UTF-8"')
-            self.send_header('Content-Length', '0')
-            self.end_headers()
-            return
         path = urlsplit(self.path).path
+        if path != '/' and not session_role(self.headers) and not self.authorized():
+            self.send_json(HTTPStatus.UNAUTHORIZED, {'error': 'Sign in to BridgeWatch'})
+            return
         if path == '/':
             body = Path(__file__).with_name('ids_dashboard.html').read_bytes()
             content_type = 'text/html; charset=utf-8'
+        elif path == '/api/trace':
+            trace = parse_qs(urlsplit(self.path).query).get('id', [''])[0]
+            if not 0 < len(trace) <= 200:
+                self.send_json(HTTPStatus.BAD_REQUEST, {'error': 'Invalid trace ID'})
+                return
+            self.send_json(HTTPStatus.OK, correlated_receipts(trace))
+            return
         elif path == '/api/overview':
             body = json.dumps(overview()).encode()
             content_type = 'application/json'

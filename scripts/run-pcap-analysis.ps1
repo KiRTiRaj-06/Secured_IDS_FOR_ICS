@@ -28,7 +28,9 @@ if ($LASTEXITCODE -ne 0) { throw "Zeek image build returned exit code $LASTEXITC
 docker run --rm -v $pcapMount -v $zeekMount -w /logs $zeekImage zeek -e "redef LogAscii::use_json = T;" -Cr "/pcap/$pcapName" icsnpp-dnp3
 if ($LASTEXITCODE -ne 0) { throw "Zeek returned exit code $LASTEXITCODE" }
 
-docker run --rm -v $pcapMount -v $suricataMount -v $suricataRulesMount jasonish/suricata:8.0.2 -r "/pcap/$pcapName" -S /rules/local.rules --init-errors-fatal -l /logs
+docker build -t ics-ids-suricata:et-open (Join-Path $projectRoot "config/suricata")
+if ($LASTEXITCODE -ne 0) { throw "Suricata signature image build failed" }
+docker run --rm -v $pcapMount -v $suricataMount -v $suricataRulesMount ics-ids-suricata:et-open --set app-layer.protocols.dnp3.enabled=yes -r "/pcap/$pcapName" -s /rules/local.rules --init-errors-fatal -l /logs
 if ($LASTEXITCODE -ne 0) { throw "Suricata returned exit code $LASTEXITCODE" }
 
 $outputMount = "${outputDirectory}:/data"
