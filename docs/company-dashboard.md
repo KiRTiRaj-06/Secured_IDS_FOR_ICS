@@ -4,10 +4,10 @@ Deployed and checked on 2 December 2026.
 
 ## Open the deployed application
 
-Open `http://127.0.0.1:8091/` and sign in with the viewer username and password
+Open `https://localhost:8443/` and sign in with the viewer username and password
 configured in `.env`. Existing administrator credentials also work, but provide
 no process controls. Keep this page open during the demonstration so it generates
-the enterprise API receipts shown in BridgeWatch at `http://127.0.0.1:8092/`.
+the enterprise API receipts shown in BridgeWatch at `https://localhost:8092/`.
 
 Northstar Water is fictional presentation branding. The page runs in the existing
 local gateway container and consumes real simulated lab telemetry. It does not
@@ -30,7 +30,7 @@ generate replacement readings when the lab stops and it is not publicly hosted.
 ## Implementation and deployment
 
 `src/company_dashboard.html` is served by `src/it_ot_gateway.py`. The existing
-JWT cookie, role checks, rate limits and nonce-based browser policy remain in use.
+Revocable session cookie, role checks, rate limits and nonce-based browser policy remain in use.
 No new dependencies or public-facing ports were added. Docker binds the existing
 host port to loopback. The gateway's MQTT subscriber still forwards only the
 `dnp3-outstation` stream.

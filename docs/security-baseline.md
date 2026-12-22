@@ -1,15 +1,36 @@
-# Security Baseline
+# Security baseline
 
-The default `config/mosquitto.conf` exists only for the private, internal Docker development network. It permits anonymous MQTT so the first local telemetry slice can be assembled without committing credentials.
+The Compose demo is a software-only training lab. The web ports publish on
+loopback and Docker keeps the OT, field and enterprise networks internal. The
+DNP3 relay accepts connections from the configured polling gateway on a
+dedicated link. The passive IDS records observations.
 
-Before demonstration outside that private network:
+Mosquitto only listens on TLS port 8883. The startup initializer assigns
+a certificate and private key to each service in its own Docker volume. The
+broker derives each MQTT identity from its certificate and applies
+`config/mqtt/internal.acl`. The operator HMI is the only command publisher.
+The enterprise gateway subscribes only to the historian stream. The optional
+MQTT viewer bridge imports that stream over mutual TLS. Its viewer-facing
+listener retains its separate PSK and read-only ACL.
 
-1. Replace the broker configuration with `config/mosquitto-secure.conf`.
-2. Create a local Mosquitto password file and mount it at `/mosquitto/config/passwords`; exclude it from Git.
-3. Create a lab certificate authority and broker certificate, mount them under `/mosquitto/certs`, and exclude private keys from Git.
-4. Use port `8883` and configure gateway, detector, and subscribers to verify the CA certificate.
-5. Give the gateway a publish-only account for `ot/lab/telemetry`; give the detector a subscribe-only account; reserve control topics for the simulated master identity.
-6. Keep the Docker network marked `internal`, avoid publishing broker or IDS ports to the host, and restrict Wazuh dashboard access to the private lab management network.
-7. Store secrets only in a local `.env` file, a local password file, or a secrets manager. Do not put them in Compose YAML, scenario files, packet captures, or screenshots.
+For the web demo, trust the public Caddy lab CA exported by
+`scripts/start-demo.ps1`. The HMI, IDS console and enterprise viewer use
+revocable, HTTP-only session cookies over HTTPS. A viewer can access
+telemetry, an operator can change the simulated tank, and an IDS administrator
+can collect a baseline or a packet window.
 
-The IDS remains passive. No detector, Zeek script, Suricata rule, Wazuh rule, or ML result is authorized to issue a DNP3 control command or block process traffic in this project.
+The local alert store is the live writer of `output/alerts.jsonl`. It keeps
+the current file and one prior segment. Suricata retains the latest 32
+minute-stamped EVE segments per live sensor, and tcpdump rotates four captures
+per monitoring point. Previously saved raw logs stay in their original directories.
+The IDS console and Wazuh reader continue to consume evidence through their
+existing configuration and paths.
+
+Use `model-trainer` for offline model jobs. Only load artifacts from a
+trusted source. To enable a model in the live detector, place the approved
+`random-forest.joblib` in `models` and set `MODEL_SHA256` to its approved
+SHA-256. The live detector mounts models read-only and otherwise continues
+with rule-based detection.
+
+Local credentials, model artifacts and captures stay outside the Docker
+build contexts.

@@ -1,67 +1,424 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BridgeWatch | Industrial IDS lab</title>
 <style>
-:root{font:16px system-ui,sans-serif;color:#dceaf2;background:#08131e;color-scheme:dark}*{box-sizing:border-box}body{margin:0}header{padding:24px 4%;border-bottom:1px solid #2b4152;display:flex;justify-content:space-between;gap:20px;align-items:center}h1{margin:4px 0;font-size:28px}h2{font-size:21px;margin:6px 0 16px}h3{font-size:17px;margin:0 0 12px}p{line-height:1.6}a{color:#73dfca}main{max-width:1500px;margin:auto;padding:24px}.eyebrow{color:#73dfca;letter-spacing:.1em;text-transform:uppercase;font-size:13px}.muted,small{color:#a6b9ca}small{font-size:14px}.panel{background:#102131;border:1px solid #294256;border-radius:12px;padding:22px;margin-bottom:20px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.card{padding:18px;border-radius:8px;background:#162d40;min-width:0}.value{font-size:29px;font-weight:700;margin:8px 0}.tabs,.controls,.links{display:flex;gap:10px;flex-wrap:wrap}.tabs{margin:22px 0}.tabs button[aria-selected=true]{background:#236958;border-color:#73dfca}button,input,select{font:inherit;padding:10px 12px;border-radius:6px;border:1px solid #54728a;background:#162e42;color:#e7f2f8}button{cursor:pointer}button:hover{border-color:#73dfca}button:disabled{opacity:.5;cursor:wait}button.primary{background:#216552}label{display:flex;flex-direction:column;gap:8px;font-size:14px}.controls{align-items:end}.warn{color:#ffc77d}.good{color:#73dfca}.bad{color:#ff9da6}.hidden{display:none!important}.journey{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}.journey .card{border-top:3px solid #647c8c}.journey .fresh{border-color:#73dfca}.mono{font-family:ui-monospace,monospace;font-size:14px;overflow-wrap:anywhere}.chart{width:100%;height:140px;background:#081927;border-radius:6px}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:14px 10px;border-bottom:1px solid #294256;vertical-align:top}th{color:#a6b9ca}.scroll{overflow:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;max-height:460px;overflow:auto}.step{color:#73dfca;font-weight:600}.banner{border-left:3px solid #73dfca;padding-left:16px}#message{min-height:24px}footer{color:#a6b9ca;padding:10px 0 30px;font-size:14px}@media(max-width:900px){.grid,.metrics,.journey{grid-template-columns:1fr 1fr}header{align-items:start;flex-direction:column}}@media(max-width:580px){.grid,.metrics,.journey{grid-template-columns:1fr}main{padding:14px}.panel{padding:16px}input,select{max-width:100%}}
-body:not(.signed-in)>header,body:not(.signed-in)>main,[hidden],body.viewer :is(#capture-now,#baseline-start,#attack-start,#attack-stop){display:none!important} dialog{max-width:26rem;border:1px solid #496274;border-radius:.6rem;padding:1.5rem}dialog::backdrop{background:#08131ecc}#login-form label{display:grid;margin:1rem 0;gap:.3rem}</style></head><body>
-<section id="login-panel" class="panel" style="max-width:26rem;margin:12vh auto"><h1>BridgeWatch</h1><form id="login-form"><h2>Sign in</h2><label>Access<select id="login-role"><option value="admin">Administrator</option><option value="viewer">Viewer</option></select></label><label>Password<input id="login-password" type="password" autocomplete="current-password" required></label><button class="primary">Sign in</button><p role="status" id="login-error"></p></form></section>
+.packet-map-controls{display:flex;align-items:end;gap:20px;flex-wrap:wrap;margin:14px 0}
+.packet-map-count{display:grid;gap:4px}.packet-map-count strong{font-size:24px}
+.packet-map-layout{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.packet-map-layout button[aria-pressed=true]{background:#236958;border-color:#73dfca}
+.packet-map-topology{overflow-x:auto;border:1px solid #294256;border-radius:8px;background:#081927}
+.packet-map-topology canvas{display:block;width:100%;min-width:620px;height:clamp(440px,49vw,680px)}
+.packet-map-networks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,500px),1fr));gap:14px;align-items:start}
+.packet-map-network{min-width:0;border:1px solid #294256;border-radius:8px;background:#081927;padding:15px}
+.packet-map-network h3{margin-bottom:10px;overflow-wrap:anywhere}
+.packet-map-members{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px;padding:0;list-style:none}
+.packet-map-members li{padding:4px 8px;border:1px solid #38536a;border-radius:5px;background:#162d40;font-size:13px;overflow-wrap:anywhere}
+.packet-map-lanes{display:grid;gap:6px}
+.packet-map-link{display:grid;grid-template-columns:minmax(0,1fr) minmax(82px,1fr) minmax(0,1fr);align-items:center;gap:8px;padding:6px 8px;border-radius:5px;background:#102131;--dot:#a0b9d1}
+.packet-map-source,.packet-map-target{font-size:13px;line-height:1.25;overflow-wrap:anywhere}
+.packet-map-target{text-align:right}
+.packet-map-wire{display:grid;justify-items:center;gap:5px;padding:2px 4px 5px;min-width:0}
+.packet-map-protocol{padding:2px 5px;border-radius:4px;background:#081927;font:600 11px ui-monospace,monospace;color:var(--dot);white-space:nowrap}
+.packet-map-track{position:relative;width:100%;height:2px;background:var(--dot);border-radius:2px}
+.packet-map-arrow{position:absolute;top:50%;transform:translateY(-50%);color:var(--dot);font-size:9px;line-height:1}
+.packet-map-arrow-left{left:-4px}.packet-map-arrow-right{right:-4px}
+.packet-map-dot{position:absolute;left:0;top:50%;width:7px;height:7px;border-radius:50%;background:#f4fcff;box-shadow:0 0 6px var(--dot);transform:translate(-50%,-50%);pointer-events:none}
+.packet-map-no-links{font-size:13px;margin:0}
+.packet-map-legend{display:flex;flex-wrap:wrap;gap:8px 20px;padding:0;list-style:none;font-size:14px}
+.packet-map-legend li::before{content:'';display:inline-block;width:.6rem;height:.6rem;border-radius:50%;margin-right:.45rem;background:var(--dot,#a0b9d1)}
+.packet-map-dnp3{--dot:#48d8f6}.packet-map-mqtt{--dot:#6ee7ae}.packet-map-web{--dot:#c6acff}.packet-map-discovery{--dot:#ffc77d}
+.packet-map-endpoint{overflow-wrap:anywhere}.packet-map-events{margin-top:24px}.packet-map-inventory{margin-top:18px}
+#evidence-metrics{grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr))}
+#evidence-select{max-width:100%;margin-left:6px}
+#experiments-view .controls label{min-width:0}
+#evidence-panel details{border-top:1px solid #294256;padding-top:14px}
+#evidence-panel summary{cursor:pointer}
+#evidence-panel table{min-width:940px}
+#evidence-panel td{vertical-align:top}
+#evidence-panel td.mono{min-width:170px}
+.wazuh-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.wazuh-heading h2{margin:0 0 4px;font-size:21px}
+.wazuh-heading p{margin:0;color:#a6b9ca;font-size:14px}
+.wazuh-status{display:inline-flex;align-items:center;gap:8px;padding:6px 11px;border:1px solid #54728a;border-radius:999px;background:#162d40;color:#a6b9ca;font-size:13px;font-weight:600}
+.wazuh-status::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.wazuh-status[data-state="connected"]{color:#73dfca;border-color:#397d70;background:#15352f}
+.wazuh-status[data-state="unavailable"]{color:#ff9da6;border-color:#84515b;background:#3a2835}
+.wazuh-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,190px);gap:12px;margin:16px 0 8px}
+.wazuh-controls input,.wazuh-controls select{width:100%;min-width:0;background:#0b1b2a}
+.wazuh-results{margin:8px 0 12px;color:#a6b9ca;font-size:13px}
+.wazuh-list{display:grid;gap:8px;max-height:640px;overflow:auto;padding:2px 4px 2px 2px;scrollbar-color:#54728a #0b1b2a}
+.wazuh-finding{--severity:#a6b9ca;--severity-bg:#203647;border:1px solid #294256;border-left:3px solid var(--severity);border-radius:8px;background:#0b1b2a;min-width:0}
+.wazuh-finding[data-severity="critical"]{--severity:#ff9da6;--severity-bg:#402731}
+.wazuh-finding[data-severity="high"]{--severity:#ffb78b;--severity-bg:#3c2e29}
+.wazuh-finding[data-severity="medium"]{--severity:#ffd17f;--severity-bg:#3c3526}
+.wazuh-finding[data-severity="low"]{--severity:#73dfca;--severity-bg:#173b35}
+.wazuh-finding[data-severity="info"]{--severity:#96c8ff;--severity-bg:#1e3550}
+.wazuh-finding>summary{display:grid;grid-template-columns:94px minmax(0,1fr) minmax(110px,155px) 16px;gap:14px;align-items:center;padding:14px;cursor:pointer;list-style:none}
+.wazuh-finding>summary::-webkit-details-marker{display:none}
+.wazuh-finding>summary:hover{background:#142a3c}
+.wazuh-finding>summary:focus-visible{outline:2px solid #73dfca;outline-offset:2px;border-radius:6px}
+.wazuh-finding[open]>summary{border-bottom:1px solid #294256;background:#142a3c}
+.wazuh-finding-level{display:grid;justify-items:start;gap:6px;min-width:0}
+.wazuh-severity{display:inline-flex;align-items:center;border-radius:5px;padding:4px 8px;color:var(--severity);background:var(--severity-bg);font-size:12px;font-weight:700}
+.wazuh-level{color:#a6b9ca;font-size:12px;white-space:nowrap}
+.wazuh-finding-main{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+.wazuh-finding-main strong{font-size:15px;line-height:1.35;color:#e7f2f8;font-weight:650}
+.wazuh-finding-reason{font-size:13px;color:#c5d7e4;line-height:1.4}
+.wazuh-finding-meta{font-size:13px;color:#a6b9ca;line-height:1.4}
+.wazuh-time{font-size:13px;color:#a6b9ca;line-height:1.4;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.wazuh-chevron{font-size:17px;color:#a6b9ca;transition:transform .15s}
+.wazuh-finding[open] .wazuh-chevron{transform:rotate(90deg)}
+.wazuh-finding-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:18px;padding:16px}
+.wazuh-field-group{min-width:0}
+.wazuh-field-group h4{margin:0 0 8px;font-size:13px;color:#73dfca;font-weight:650}
+.wazuh-field-list{display:grid;grid-template-columns:minmax(90px,36%) minmax(0,1fr);margin:0;font-size:13px;line-height:1.45}
+.wazuh-field-list dt,.wazuh-field-list dd{margin:0;padding:7px 0;border-bottom:1px solid #253c4e;overflow-wrap:anywhere;white-space:pre-wrap}
+.wazuh-field-list dt{padding-right:10px;color:#a6b9ca}
+.wazuh-field-list dd{color:#dceaf2}
+.wazuh-empty{border:1px dashed #38536a;border-radius:8px;padding:22px;text-align:center;color:#a6b9ca;font-size:14px}
+@media(max-width:700px){.wazuh-controls{grid-template-columns:1fr}.wazuh-finding>summary{grid-template-columns:82px minmax(0,1fr) 16px;gap:10px;padding:12px}.wazuh-time{grid-column:2;grid-row:2}.wazuh-chevron{grid-column:3;grid-row:1/3}.wazuh-finding-details{grid-template-columns:1fr;padding:12px}.wazuh-list{max-height:580px}}
+:root{font:16px system-ui,sans-serif;color:#dceaf2;background:#08131e;color-scheme:dark}*{box-sizing:border-box}body{margin:0}header{padding:24px 4%;border-bottom:1px solid #2b4152;display:flex;justify-content:space-between;gap:20px;align-items:center}h1{margin:4px 0;font-size:28px}h2{font-size:21px;margin:6px 0 16px}h3{font-size:17px;margin:0 0 12px}p{line-height:1.6}a{color:#73dfca}main{max-width:1500px;margin:auto;padding:24px}.eyebrow{color:#73dfca;letter-spacing:.1em;text-transform:uppercase;font-size:13px}.muted,small{color:#a6b9ca}small{font-size:14px}.panel{background:#102131;border:1px solid #294256;border-radius:12px;padding:22px;margin-bottom:20px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.card{padding:18px;border-radius:8px;background:#162d40;min-width:0}.value{font-size:29px;font-weight:700;margin:8px 0}.tabs,.controls,.links{display:flex;gap:10px;flex-wrap:wrap}.tabs{margin:22px 0}.tabs button[aria-selected=true]{background:#236958;border-color:#73dfca}button,input,select{font:inherit;padding:10px 12px;border-radius:6px;border:1px solid #54728a;background:#162e42;color:#e7f2f8}button{cursor:pointer}button:hover{border-color:#73dfca}button:disabled{opacity:.5;cursor:wait}button.primary{background:#216552}label{display:flex;flex-direction:column;gap:8px;font-size:14px}.controls{align-items:end}.warn{color:#ffc77d}.good{color:#73dfca}.bad{color:#ff9da6}.hidden{display:none!important}.journey{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}.journey .card{border-top:3px solid #647c8c}.journey .fresh{border-color:#73dfca}.mono{font-family:ui-monospace,monospace;font-size:14px;overflow-wrap:anywhere}.chart{width:100%;height:140px;background:#081927;border-radius:6px}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:14px 10px;border-bottom:1px solid #294256;vertical-align:top}th{color:#a6b9ca}.scroll{overflow:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;max-height:460px;overflow:auto}.step{color:#73dfca;font-weight:600}.banner{border-left:3px solid #73dfca;padding-left:16px}#message:empty{display:none}.recording-access{margin-top:12px;align-items:center}body.viewer :is(#capture-now,#baseline-start):disabled{cursor:not-allowed}footer{color:#a6b9ca;padding:10px 0 30px;font-size:14px}@media(max-width:900px){.grid,.metrics,.journey{grid-template-columns:1fr 1fr}header{align-items:start;flex-direction:column}}@media(max-width:580px){.grid,.metrics,.journey{grid-template-columns:1fr}main{padding:14px}.panel{padding:16px}input,select{max-width:100%}}
+body:not(.signed-in)>header,body:not(.signed-in)>main,[hidden],body.viewer :is(#attack-start,#attack-stop){display:none!important} dialog{max-width:26rem;border:1px solid #496274;border-radius:.6rem;padding:1.5rem}dialog::backdrop{background:#08131ecc}#login-panel{max-width:26rem;margin:12vh auto}#login-form label{display:grid;margin:1rem 0;gap:.3rem}</style></head><body>
+<section id="login-panel" class="panel"><h1>BridgeWatch</h1><form id="login-form"><h2>Sign in</h2><label>Access<select id="login-role"><option value="viewer">Viewer</option><option value="admin">Administrator</option></select></label><label>Password<input id="login-password" type="password" autocomplete="current-password" required></label><button class="primary">Sign in</button><p role="status" id="login-error"></p></form></section>
 <dialog id="confirm-action" aria-labelledby="confirm-title"><h2 id="confirm-title">Are you sure?</h2><p id="confirm-detail"></p><form method="dialog"><button value="abort" autofocus>Abort</button> <button value="continue" class="primary">Continue</button></form></dialog>
-<header><div><div class="eyebrow">Industrial security / isolated simulation</div><h1>BridgeWatch</h1><small>DNP3 to MQTT · process visibility and detection evidence</small></div><div><div id="connection" role="status">Connecting to evidence service…</div><span id="account"></span> <button id="logout">Sign out</button><div class="links"><a href="http://127.0.0.1:8090/" target="_blank" rel="noopener">Operator HMI</a><a href="http://127.0.0.1:8090/plant" target="_blank" rel="noopener">Training plant</a><a href="http://127.0.0.1:8091/" target="_blank" rel="noopener">Enterprise viewer</a></div></div></header>
-<main><div class="banner"><span class="step">Presentation sequence</span><p>Observe normal flow → record a baseline → launch a bounded attack → compare the change → investigate the detection → observe recovery.</p></div>
-<section class="panel"><div class="controls"><label>Scenario<select id="scenario"><option value="fdi">MQTT false-data injection</option><option value="replay">MQTT telemetry replay</option><option value="flood">MQTT bounded flood</option><option value="topic">MQTT restricted-topic publish</option><option value="dnp3-cold">DNP3 suspicious restart request</option><option value="dnp3-flood">DNP3 bounded request flood</option></select></label><button id="explain">Explain scenario</button><label>Target logical PLC<select id="asset"><option>PLC-T01</option><option>PLC-P01</option><option>PLC-R01</option></select></label><button id="baseline-start">Record 30-second baseline</button><button class="primary" id="attack-start">Start scenario</button><button id="attack-stop">Stop scenario</button></div><p id="scenario-note" role="status"></p><p id="message" role="status"></p><div id="run" class="muted">No active scenario.</div><small>MQTT scenarios target the selected PLC; DNP3 requests target the shared endpoint. Actions target the included lab only. Detection does not imply blocking, command execution, or a service outage.</small></section>
-<nav class="tabs" aria-label="Presentation views"><button data-view="flow" aria-selected="true">1 · Normal flow</button><button data-view="comparison" aria-selected="false">2 · Compare attack</button><button data-view="detections" aria-selected="false">3 · Investigate</button><button data-view="packets" aria-selected="false">4 · Packets</button><button data-view="containers" aria-selected="false">5 · Containers</button></nav>
-<div id="flow-view"><section class="panel"><div class="eyebrow">Measurement journey</div><h2>From the simulated process to the enterprise view</h2><p class="muted">Tank / soft PLC → DNP3 outstation → DNP3 polling master → MQTT broker → HMI and read-only gateway → enterprise viewer.</p><div id="journey" class="journey"></div><p id="trace" class="mono"></p><p class="muted">Cards show latest application receipts. The selected publisher trace below is matched independently across stages. DNP3, MQTT and HTTP use different packets; application receipts are not packet captures.</p><div id="matches" class="mono"></div></section><div class="grid"><section class="panel"><div class="eyebrow">Monitoring point 1</div><h2>DNP3 field communications</h2><p>Observe polling, unexpected sources and suspicious function requests at the relay.</p><div id="dnp3-health"></div></section><section class="panel"><div class="eyebrow">Monitoring point 2</div><h2>MQTT telemetry boundary</h2><p>Observe publications, replayed telemetry, false values and unusual message volume at the broker.</p><div id="mqtt-health"></div></section></div><section class="panel"><h2>Gateway and downstream collection</h2><div id="gateway-health"></div><p class="muted">Current deployment: MQTT broker and HMI remain on the OT network. The gateway bridges OT and the edge network. Moving the broker into a separately controlled higher zone is a remaining architecture milestone.</p><p id="wazuh"></p><details><summary>Inspect downstream Wazuh findings</summary><div id="wazuh-findings"></div></details></section></div>
-<div id="containers-view" class="hidden"><section class="panel"><h2>Lab containers</h2><p id="container-age"></p><table><thead><tr><th>Container</th><th>State</th><th>Docker health check</th><th>Network addresses</th></tr></thead><tbody id="container-rows"></tbody></table><small>Capture and Suricata sidecars share their monitored service’s network namespace.</small></section></div><div id="packets-view" class="hidden"><section class="panel"><h2>Packet capture</h2><p>Select an interface. The sensor records continuously. Capture traffic selects the next ten seconds for inspection.</p><div class="controls"><label>Monitoring point<select id="capture-point"><option value="dnp3">DNP3 · field relay</option><option value="mqtt">MQTT · OT broker</option><option value="dmz">HTTP · gateway headers</option></select></label><button id="capture-now">Record 10-second PCAP</button><a id="download-pcap" hidden>Download PCAP for Wireshark</a></div><p id="capture-status" role="status"></p><table><thead><tr><th>Frame</th><th>UTC time</th><th>Source</th><th>Destination</th><th>Wire bytes</th><th>Trace IDs visible in MQTT payload</th></tr></thead><tbody id="packet-rows"></tbody></table><div class="controls"><button id="prev-packets" disabled>Previous</button><button id="next-packets" disabled>Next</button></div><div id="packet-trace" aria-live="polite"></div><p>Select a trace ID to inspect recent application receipts. A dash means this frame has no readable trace field. Split TCP payloads may require stream reassembly in Wireshark.</p><p>Open the downloaded file in Wireshark. For a baseline, capture during normal operation and compare the same interface in a second recording. The gateway sensor retains the first 54 bytes of each frame.</p></section></div>
-<div id="comparison-view" class="hidden"><section class="panel"><div class="eyebrow">Normal versus attack</div><h2>Measured traffic, saved baseline</h2><p id="baseline-state"></p><div id="charts" class="metrics"></div><p class="muted">Green: observed packets/s. Dashed amber: normal mean. Red shading: scenario execution window, including setup and collection. Gaps mean unavailable evidence. Rate changes are heuristics, not confirmed attacks.</p></section><section class="panel"><h2>Execution and detection are separate results</h2><div id="outcome"></div><p class="muted">Network signatures may be associated by time window only. MQTT telemetry findings can carry an exact lab run identifier. Recovery is visible through fresh receipts and rates returning toward the baseline; it is not automatically certified.</p></section></div>
-<div id="detections-view" class="hidden"><section class="panel"><div class="eyebrow">Local security investigation</div><h2>Grouped detections</h2><div class="controls"><label>Search<input id="search" type="search" placeholder="Rule, source, run, explanation"></label><label>Monitoring point<select id="point"><option value="">All points</option>DNP3 boundary</option><option>MQTT boundary</option><option>Gateway application</option><option>Other</option></select></label><label>Severity<select id="severity"><option value="">All severities</option>critical</option><option>high</option><option>medium</option><option>low</option></select></label></div><p id="incident-count" class="muted"></p><div class="scroll"><table><thead><tr><th>Last observed</th><th>Point / severity</th><th>Detection</th><th>Source → destination</th><th>Count</th><th>Evidence</th></tr></thead><tbody id="incidents"></tbody></table></div><p class="muted">Groups cover one-minute windows within the newest 500 alerts / 512 KiB of the local file. Counts are retained alert records, not total malicious packets. Old findings remain visible with their original timestamps.</p></section><section class="panel"><h2>Selected detection evidence</h2><div id="selected">Select Inspect on a detection to view its recorded evidence.</div></section></div>
+<header><div><div class="eyebrow">Industrial security / isolated simulation</div><h1>BridgeWatch</h1><small>DNP3 to MQTT · process visibility and detection evidence</small></div><div><div id="connection" role="status">Connecting to evidence service…</div><span id="account"></span> <button id="logout">Sign out</button><div class="links"><a href="https://localhost:__HMI_PORT__/" target="_blank" rel="noopener">Operator HMI</a><a href="https://localhost:__HMI_PORT__/plant" target="_blank" rel="noopener">Training plant</a><a href="https://localhost:8443/" target="_blank" rel="noopener">Enterprise viewer</a></div></div></header>
+<main><div class="banner"><span class="step">Presentation sequence</span><p>Follow live telemetry, record a normal baseline, and inspect retained detection evidence.</p></div>
+<section class="panel"><p id="message" role="status"></p><div id="run" class="muted"></div></section>
+<nav class="tabs" aria-label="Presentation views"><button data-view="flow" aria-selected="true">Live flow</button><button data-view="packet-map" aria-selected="false">Live packet map</button><button data-view="experiments" aria-selected="false">Experiment evidence</button><button data-view="comparison" aria-selected="false">Traffic comparison</button><button data-view="detections" aria-selected="false">Detections</button><button data-view="wazuh" aria-selected="false">Wazuh</button><button data-view="packets" aria-selected="false">Packets</button><button data-view="containers" aria-selected="false">Containers</button></nav>
+<div id="experiments-view" class="hidden">
+  <section class="panel">
+    <div class="eyebrow">Experiment network · HTTP</div>
+    <h2>Console traffic and IDS decisions</h2>
+    <div class="controls">
+      <label>Network check <select id="evidence-select"><option value="">Follow latest</option></select></label>
+      <button id="evidence-save" disabled>Export evidence</button>
+      <button id="research-pdf" hidden>Download research PDF</button>
+    </div>
+    <p id="evidence-health" role="status"></p>
+    <p class="mono" id="evidence-id"></p>
+  </section>
+  <section class="panel" id="evidence-panel" hidden>
+    <div id="evidence-metrics" class="metrics"></div>
+    <p id="evidence-scope"></p>
+    <p id="evidence-wazuh"></p>
+    <details id="evidence-events"><summary>Local events and Wazuh documents</summary><div id="event-list"></div></details>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Step / UTC</th><th>Source → receiver</th><th>Map packets<br>out / back</th>
+        <th>Suricata flow / SID</th><th>Policy rules</th><th>ML / score</th><th>Comparison</th></tr></thead>
+        <tbody id="evidence-rows"></tbody>
+      </table>
+    </div>
+    <p class="muted">SID 9000100 confirms receipt traffic. Rules check the request method and response status. ML scores unusual flow characteristics. Packet counts cover the captured window.</p>
+    <div id="evidence-rollup" hidden>
+      <h3>Checks using the same baseline</h3>
+      <p class="muted" id="rollup-scope"></p>
+      <div id="rollup-metrics" class="metrics"></div>
+    </div>
+    <details>
+      <summary>Correlation and model details</summary>
+      <p>Matched by experiment ID, request step, TCP endpoints and ports, and a one-second receipt tolerance. An ambiguous or missing HTTP transaction stays unscored.</p>
+      <p id="evidence-model" class="mono"></p>
+      <p class="muted">Agreement measures how often both detectors gave the same decision. Measuring attack recall requires independent positive labels.</p>
+    </details>
+  </section>
+</div>
+<section id="packet-map-view" class="panel hidden" aria-labelledby="packet-map-heading">
+ <h2 id="packet-map-heading">Live packet map</h2>
+ <p id="packet-map-grouped-description" class="muted">Containers appear in every Docker network they join. Each labeled link shows the observed protocol, and dots move in the packet’s direction.</p>
+ <p id="packet-map-topology-description" class="muted" hidden>Each container appears as one node. Curved links and arrows trace the direction of packets across the lab.</p>
+ <div class="packet-map-controls">
+  <label>Docker network<select id="packet-map-network"><option value="">All networks</option></select></label>
+  <div class="packet-map-count"><small>Captured packets this session</small><strong id="packet-map-total">0</strong></div>
+  <p id="packet-map-status" role="status"></p>
+ </div>
+ <div class="packet-map-layout" role="group" aria-label="Packet map layout">
+  <button type="button" id="packet-map-show-grouped" aria-controls="packet-map-networks" aria-pressed="true">Grouped by network</button>
+  <button type="button" id="packet-map-show-topology" aria-controls="packet-map-topology" aria-pressed="false">Topology</button>
+ </div>
+ <p id="packet-map-waiting" class="muted">Waiting for observed network nodes.</p>
+ <div id="packet-map-networks" class="packet-map-networks" aria-label="Observed packet flows by Docker network"></div>
+ <div id="packet-map-topology" class="packet-map-topology" hidden>
+  <canvas id="live-packet-canvas" role="img" aria-label="Live topology with one node per Docker container and directional packet links"></canvas>
+ </div>
+ <ul id="packet-map-legend" class="packet-map-legend" aria-label="Packet colors">
+  <li class="packet-map-dnp3">DNP3</li><li class="packet-map-mqtt">MQTT</li><li class="packet-map-web">HTTP / HTTPS</li><li class="packet-map-discovery">DNS / ARP</li><li>Other</li>
+ </ul>
+ <p class="muted" id="packet-map-gaps"></p><p class="muted" id="packet-map-undecoded"></p>
+ <div class="packet-map-events"><h3>Recent packets</h3><p id="packet-map-empty" class="muted">Waiting for packets on this network.</p>
+  <div class="scroll"><table><thead><tr><th>UTC</th><th>Source</th><th>Destination</th><th>Service</th><th>Network</th><th>Wire bytes</th></tr></thead><tbody id="packet-map-rows"></tbody></table></div>
+ </div>
+ <details class="packet-map-inventory"><summary>Container interfaces</summary>
+  <div class="scroll"><table><thead><tr><th>Container</th><th>Network addresses</th><th>Capture status</th></tr></thead><tbody id="packet-map-nodes"></tbody></table></div>
+ </details>
+</section>
+<div id="flow-view"><section class="panel"><div class="eyebrow">Detector health</div><h2>Measurement integrity</h2><p id="detector-status"></p>
+<table><thead><tr><th>Asset</th><th>Observation</th><th>Last advance</th><th>Reference</th><th>Historian</th><th>Latest comparison trace</th></tr></thead><tbody id="integrity-rows"></tbody></table>
+<p class="muted">Both comparisons use the last eligible sample. A match shows agreement between sources. Review the observation status before using a value.</p>
+<p id="evidence-count"></p><details><summary>Confirmed Wazuh documents</summary><div id="confirmed-events"></div></details></section><section class="panel"><div class="eyebrow">Measurement journey</div><h2>From the simulated process to the enterprise view</h2><p class="muted">Simulated plant → DNP3 outstation → polling master → SQLite historian → MQTT broker → HMI and read-only gateway → enterprise viewer.</p><div id="journey" class="journey"></div><p id="trace" class="mono"></p><p class="muted">Cards show latest application receipts. The selected publisher trace below is matched independently across stages. DNP3, MQTT and HTTP use different packets; application receipts are not packet captures.</p><div id="matches" class="mono"></div></section><div class="grid"><section class="panel"><div class="eyebrow">Monitoring point 1</div><h2>DNP3 field communications</h2><p>Observe polling, unexpected sources and suspicious function requests at the relay.</p><div id="dnp3-health"></div></section><section class="panel"><div class="eyebrow">Monitoring point 2</div><h2>MQTT telemetry boundary</h2><p>The capture records TLS transport. The application detector inspects telemetry after it is decrypted.</p><div id="mqtt-health"></div></section></div><section class="panel"><h2>Gateway and downstream collection</h2><div id="gateway-health"></div><p class="muted">The gateway subscribes to the historian stream over a dedicated network using mutually authenticated TLS.</p></section></div>
+<section id="wazuh-view" class="panel hidden" aria-labelledby="wazuh-heading">
+    <div class="wazuh-heading">
+      <div><h2 id="wazuh-heading">Wazuh findings</h2><p id="wazuh">Waiting for the indexer.</p></div>
+      <span id="wazuh-status" class="wazuh-status" role="status">Connecting</span>
+    </div>
+    <div class="wazuh-controls">
+      <label>Search findings<input id="wazuh-search" type="search" placeholder="Rule, sensor, source or event ID" autocomplete="off"></label>
+      <label>Severity<select id="wazuh-severity"><option value="">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option><option value="info">Informational</option><option value="unknown">Unspecified</option></select></label>
+    </div>
+    <p id="wazuh-results" class="wazuh-results"></p>
+    <div id="wazuh-findings" class="wazuh-list" aria-label="Indexed Wazuh alerts"><p class="wazuh-empty">Waiting for the first search.</p></div>
+  </section>
+<div id="containers-view" class="hidden"><section class="panel"><h2>Lab containers</h2><p id="container-age"></p><table><thead><tr><th>Container</th><th>State</th><th>Docker health check</th><th>Network addresses</th></tr></thead><tbody id="container-rows"></tbody></table><small>Capture and Suricata sidecars share their monitored service’s network namespace.</small></section></div><div id="packets-view" class="hidden"><section class="panel"><h2>Packet capture</h2><p>Select an interface. The sensor records continuously. Capture traffic selects the next ten seconds for inspection.</p><div class="controls"><label>Monitoring point<select id="capture-point"><option value="dnp3">DNP3 · field relay</option><option value="mqtt">MQTT · OT broker</option><option value="dmz">HTTP · gateway headers</option></select></label><button id="capture-now" type="button" disabled>Record 10-second PCAP</button><a id="download-pcap" hidden>Download PCAP for Wireshark</a></div><div class="controls recording-access" data-recording-access hidden><small>Recording a PCAP requires an administrator session.</small><button type="button" data-switch-admin>Sign in as administrator</button></div><p id="capture-status" role="status"></p>
+<details><summary>Offline frame playback</summary>
+<p>Follow a captured window on its recorded timeline. Playback stays in this browser and sends no packets.</p>
+<div class="controls"><label>Local classic PCAP, up to 8 MiB<input type="file" id="pcap-file" accept=".pcap,.cap"></label>
+<button id="play" disabled>Play</button><button id="pause" disabled>Pause</button><button id="rewind" disabled>Reset</button>
+<label>Speed<select id="speed"><option value="0.25">0.25×</option><option value="1" selected>1×</option><option value="4">4×</option><option value="10">10×</option></select></label></div>
+<p id="playback" role="status">Load a capture to begin.</p></details><table><thead><tr><th>Frame</th><th>UTC time</th><th>Source</th><th>Destination</th><th>Wire bytes</th><th>Service by port</th></tr></thead><tbody id="packet-rows"></tbody></table><div class="controls"><button id="prev-packets" disabled>Previous</button><button id="next-packets" disabled>Next</button></div><div class="controls"><label>Application trace ID<input id="lookup-id" maxlength="200"></label><button id="lookup-trace">Look up receipts</button></div><div id="packet-trace" aria-live="polite"></div><p>MQTT payloads are encrypted in live captures. Follow trace IDs in the application receipts on the Live flow tab.</p><p>Open the downloaded file in Wireshark. For a baseline, capture during normal operation and compare the same interface in a second recording. The gateway sensor retains the first 54 bytes of each frame.</p></section></div>
+<div id="comparison-view" class="hidden"><section class="panel"><div class="eyebrow">Historical comparison</div><h2>Measured traffic, saved baseline</h2>
+<div class="controls"><button id="baseline-start" type="button" disabled>Record 30-second baseline</button></div>
+<div class="controls recording-access" data-recording-access hidden><small>Recording a new baseline requires an administrator session.</small><button type="button" data-switch-admin>Sign in as administrator</button></div>
+<p id="baseline-status" role="status"></p><p id="baseline-state"></p><div id="charts" class="metrics"></div><p class="muted">Green: observed packets/s. Dashed amber: normal mean. Red shading: scenario execution window, including setup and collection. Gaps mean unavailable evidence. Rate changes are heuristics, not confirmed attacks.</p></section><section class="panel"><h2>Execution and detection are separate results</h2><div id="outcome"></div><p class="muted">Network signatures may be associated by time window only. MQTT telemetry findings can carry an exact lab run identifier. Recovery is visible through fresh receipts and rates returning toward the baseline; it is not automatically certified.</p></section></div>
+<div id="detections-view" class="hidden"><section class="panel"><div class="eyebrow">Local security investigation</div><h2>Grouped detections</h2><div class="controls"><label>Search<input id="search" type="search" placeholder="Rule, source, run, explanation"></label><label>Monitoring point<select id="point"><option value="">All points</option><option>DNP3 boundary</option><option>MQTT boundary</option><option>Gateway application</option><option>Other</option></select></label><label>Severity<select id="severity"><option value="">All severities</option><option>critical</option><option>high</option><option>medium</option><option>low</option></select></label></div><p id="incident-count" class="muted"></p><div class="scroll"><table><thead><tr><th>Last observed</th><th>Point / severity</th><th>Detection</th><th>Source → destination</th><th>Count</th><th>Evidence</th></tr></thead><tbody id="incidents"></tbody></table></div><p class="muted">Groups cover one-minute windows within up to 500 findings and 500 auxiliary records in the latest 512 KiB. Counts are retained alert records, not total malicious packets. Old findings remain visible with their original timestamps.</p></section><section class="panel"><h2>Selected detection evidence</h2><div id="selected">Select Inspect on a detection to view its recorded evidence.</div></section></div>
 <footer>Software-only demonstration. Monitoring is passive; the lab TCP relay remains in the DNP3 communication path. Packet evidence freshness and follower heartbeats do not certify sensor engine health.</footer></main>
 <script>
+__LIVE_PACKET_MAP_SCRIPT__
 const $=id=>document.getElementById(id);let latest=null,selected=null;
 const loginPanel=$('login-panel');
-function displaySession(){
- const signed=!!sessionStorage.getItem('bw-token');
- loginPanel.hidden=signed;
- document.body.classList.toggle('signed-in',signed);
- document.body.classList.toggle('viewer',signed && sessionStorage.getItem('bw-role')==='viewer');
- $('account').textContent=sessionStorage.getItem('bw-role')==='admin'?'Administrator':'Viewer';
+let role=null;
+let overviewAvailable=false;
+let baselinePending=false;
+let capturePending=false;
+const packetMap=createLivePacketMap($,api);
+const evidenceView=createExperimentView();
+function syncRecordingControls(){
+ const isAdmin=role==='admin';
+ $('capture-now').disabled=!isAdmin||capturePending;
+ $('baseline-start').disabled=!isAdmin||!overviewAvailable||baselinePending||
+  latest?.scenario.status==='running'||latest?.demonstration.baseline?.status==='collecting';
 }
-function clearSession(){
- sessionStorage.removeItem('bw-token');sessionStorage.removeItem('bw-role');
- location.reload();
+function displaySession(nextRole){
+ role=nextRole;
+ loginPanel.hidden=!!role;
+ document.body.classList.toggle('signed-in',!!role);
+ document.body.classList.toggle('viewer',role==='viewer');
+ $('account').textContent=role==='admin'?'Administrator':role==='viewer'?'Viewer':'';
+ for(const notice of document.querySelectorAll('[data-recording-access]'))notice.hidden=role!=='viewer';
+ if(!role){overviewAvailable=false;packetMap.close();setFrames([]);if(fileUrl)URL.revokeObjectURL(fileUrl);fileUrl='';$('packet-trace').replaceChildren();$('pcap-file').value='';$('download-pcap').hidden=true;}
+ else if(!$('packet-map-view').classList.contains('hidden')) packetMap.open();
+ if(role && /^#experiment-[a-f0-9]{32}$/.test(location.hash)){
+   document.querySelector('[data-view="experiments"]').click();
+ }
+ evidenceView.toggle(Boolean(role) && !$('experiments-view').classList.contains('hidden'));
+ syncRecordingControls();
 }
 async function api(path,options={}){
- const token=sessionStorage.getItem('bw-token');
- const r=await fetch(path,{...options,headers:{...options.headers,Authorization:'Bearer '+(token||'')}});
- if(r.status===401 && token===sessionStorage.getItem('bw-token'))clearSession();
- return r;
+ const response=await fetch(path,{signal:AbortSignal.timeout(path==='/api/capture'?18000:6500),...options});
+ if(response.status===401)displaySession(null);
+ return response;
+}
+async function sessionPost(path,body){
+ return api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 }
 $('login-form').onsubmit=async event=>{
  event.preventDefault();
  const field=$('login-password'),password=field.value;field.value='';
+ const button=event.currentTarget.querySelector('button');button.disabled=true;
+ $('login-error').textContent='';
  try{
- const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({role:$('login-role').value,password})});
- const d=await r.json();if(!r.ok)throw Error(d.error);
- sessionStorage.setItem('bw-token',d.token);sessionStorage.setItem('bw-role',d.role);location.reload();
- }catch(e){$('login-error').textContent=e.message;field.focus()}
+  const r=await sessionPost('/api/login',{role:$('login-role').value,password});
+  const data=await r.json();if(!r.ok)throw Error(data.error);
+  displaySession(data.role);
+ }catch(error){$('login-error').textContent=error.message;field.focus()}
+ finally{button.disabled=false}
 };
 $('logout').onclick=async()=>{
- try{const r=await api('/api/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});if(!r.ok)throw Error();clearSession()}
- catch(e){$('message').textContent='Sign-out failed. Please retry.'}
+ try{const r=await sessionPost('/api/logout',{});if(!r.ok)throw Error();location.reload()}
+ catch{ $('message').textContent='Sign-out failed. Please retry.'; }
 };
+const switchButtons=document.querySelectorAll('[data-switch-admin]');
+for(const button of switchButtons)button.onclick=async()=>{
+ for(const item of switchButtons)item.disabled=true;
+ try{
+  const r=await sessionPost('/api/logout',{});
+  if(!r.ok)throw Error();
+  $('login-role').value='admin';
+  $('login-error').textContent='';
+  displaySession(null);
+  $('login-password').focus();
+ }catch{
+  button.parentElement.querySelector('small').textContent='Could not switch accounts. Please retry.';
+ }finally{
+  for(const item of switchButtons)item.disabled=false;
+ }
+};
+api('/api/session',{cache:'no-store'}).then(async r=>{if(r.ok)displaySession((await r.json()).role)}).catch(()=>{
+ $('login-error').textContent='Evidence service unavailable. Try again.';
+});
 function confirmAction(detail){
  const dialog=$('confirm-action');
  $('confirm-detail').textContent=detail;dialog.returnValue='abort';
  return new Promise(resolve=>{dialog.addEventListener('close',()=>resolve(dialog.returnValue==='continue'),{once:true});dialog.showModal()});
 }
-displaySession();
 function el(tag,value,cls){const n=document.createElement(tag);n.textContent=value??'';if(cls)n.className=cls;return n}
 function when(value){return value?new Date(typeof value==='number'?value*1000:value).toLocaleString():'Unavailable'}
 const stageNames={'L3-historian-commit':'Historian commit','L3-mqtt-publish':'Historian / MQTT publish','L2-hmi-receive':'Operator HMI','L35-dmz-receive':'Read-only gateway','L4-dashboard-api':'Enterprise API receipt'};
-for(const button of document.querySelectorAll('[data-view]'))button.onclick=()=>{for(const b of document.querySelectorAll('[data-view]')){const active=b===button;b.setAttribute('aria-selected',String(active));$(b.dataset.view+'-view').classList.toggle('hidden',!active)}};
-async function command(path){const scenario=$('scenario').value,asset=$('asset').value;
- const prompt=path.endsWith('baseline/start')?'Record a 30-second baseline?':path.endsWith('/cancel')?'Stop the running scenario?':'Start '+$('scenario').selectedOptions[0].text+' for '+(scenario.startsWith('dnp3-')?'the shared DNP3 endpoint':asset)+'?';
- if(!await confirmAction(prompt))return;$('message').textContent='Submitting…';try{const r=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scenario,asset_id:asset})});const d=await r.json();$('message').textContent=r.ok?'Accepted. Evidence will update automatically.':d.error||'Request failed';}catch(e){$('message').textContent='Service unavailable; action was not confirmed.'}}
-$('baseline-start').onclick=()=>command('/api/baseline/start');$('attack-start').onclick=()=>command('/api/scenario/start');$('attack-stop').onclick=()=>command('/api/scenario/cancel');
-function health(name,d){const box=$(name+'-health'),r=d.traffic[name];box.replaceChildren(el('div',r.packets_per_second==null?'Unavailable':r.packets_per_second+' packets/s','value'),el('p',r.monitor_status,r.fresh?'good':'warn'),el('p','Follower: '+d.followers[name],'muted'));}
+for(const button of document.querySelectorAll('[data-view]'))button.onclick=()=>{
+ if(button.getAttribute('aria-selected')==='true')return;
+ for(const tab of document.querySelectorAll('[data-view]')){
+  const active=tab===button;
+  tab.setAttribute('aria-selected',String(active));
+  $(tab.dataset.view+'-view').classList.toggle('hidden',!active);
+ }
+ if(button.dataset.view==='packet-map'&&role)packetMap.open();
+ else packetMap.close();
+ evidenceView.toggle(button.dataset.view==='experiments' && Boolean(role));
+};
+function createExperimentView() {
+  const picker = $('evidence-select');
+  let requested = /^#experiment-[a-f0-9]{32}$/.test(location.hash) ? location.hash.slice(12) : '';
+  let timer, current, generation = 0, active = false;
+
+  function metric(name, value) {
+    const card = el('div', '', 'card');
+    card.append(el('small', name), el('div', value, 'value'));
+    return card;
+  }
+
+  function renderRun(run, comparison) {
+    current = run ? {...run, comparison} : null;
+    $('evidence-save').disabled = !run;
+    $('evidence-panel').hidden = !run;
+    $('evidence-id').textContent = run ? run.id + ' · ' + run.status + ' · ' + when(run.started) :
+      requested ? 'Waiting for evidence for ' + requested : 'No experiment reports available.';
+    if (!run) return;
+    const {paired, rule_flags, ml_flags, agree} = run.summary;
+    const events = run.events || [];
+    const indexed = events.filter(e => e.document).length;
+    const observed = events.filter(e => e.rule_id === 'SURICATA-9000100').length;
+    $('evidence-wazuh').textContent = 'Wazuh · ' + (run.wazuh?.status || 'unknown') + ' · ' +
+      (events.length ? indexed + ' / ' + events.length + ' exact index matches · ' +
+        observed + ' observations · ' + (events.length - observed) + ' findings' : 'No retained local events for this run');
+    $('evidence-events').hidden = !events.length;
+    $('event-list').replaceChildren(...events.map(e => el('p', 'Step ' + e.step + ' · ' +
+      e.rule_id + ' · ' + (e.source || '?') + ':' + (e.source_port ?? '?') + ' → ' +
+      (e.destination || '?') + ':' + (e.destination_port ?? '?') + ' · ' +
+      e.event_id + ' · ' + (e.document || 'Indexing unconfirmed'))));
+    const matched = run.receipts.filter(r => r.flow_id).length;
+    const mapped = run.receipts.filter(r => r.packet_map?.outbound && r.packet_map?.inbound).length;
+    const count = value => paired ? value + ' / ' + paired : '—';
+    $('evidence-metrics').replaceChildren(
+      metric('HTTP matches / receipts', matched + ' / ' + run.receipts.length),
+      metric('Rules flagged', count(rule_flags)),
+      metric('ML flagged', count(ml_flags)),
+      metric('Agreement', count(agree)));
+    $('evidence-scope').textContent = mapped + ' of ' + run.receipts.length +
+      ' receipts have two-way packet evidence · ' + (run.exclusion || (paired
+        ? paired + ' paired decisions · ' + (paired - agree) + ' disagreements'
+        : 'No paired decisions available.'));
+    $('evidence-rollup').hidden = !comparison?.paired;
+    if (comparison?.paired) {
+      const total = comparison.paired;
+      const fraction = n => n + ' / ' + total + ' (' + (100*n/total).toFixed(1) + '%)';
+      $('rollup-scope').textContent = comparison.run_ids.length +
+        ' finalized checks with four paired decisions each, drawn from the listed runs. Calibration checks are excluded.';
+      $('rollup-metrics').replaceChildren(
+        metric('Rules flagged', fraction(comparison.rule_flags)),
+        metric('ML flagged', fraction(comparison.ml_flags)),
+        metric('Agreement', fraction(comparison.agree)));
+    }
+    const rows = document.createDocumentFragment();
+    for (const r of run.receipts) {
+      const row = el('tr');
+      const map = r.packet_map;
+      const pair = r.rule != null && r.ml != null;
+      const rules = r.rule == null ? 'Unscored' : r.rule ? r.violations.join(', ') : 'Clear';
+      const ml = r.ml == null ? 'Unscored' : (r.ml ? 'Anomaly' : 'Typical') + ' · ' + r.score.toFixed(4);
+      row.append(
+        el('td', r.step + ' · ' + new Date(r.received * 1000).toISOString().slice(11,23)),
+        el('td', r.source + ':' + r.source_port + ' → ' + r.destination + ':' + (r.destination_port ?? '8080'), 'mono'),
+        el('td', map ? map.outbound + ' / ' + map.inbound : 'Unavailable'),
+        el('td', r.flow_id ? r.flow_id + ' · ' + r.sids.join(', ') : 'Unmatched', 'mono'),
+        el('td', rules, r.rule ? 'warn' : ''),
+        el('td', ml, r.ml ? 'warn' : ''),
+        el('td', pair ? (r.rule === r.ml ? 'Agree' : 'Disagree') : r.reason || run.exclusion || 'Unpaired',
+           pair && r.rule !== r.ml ? 'warn' : ''));
+      rows.append(row);
+    }
+    $('evidence-rows').replaceChildren(rows);
+    const m = run.model;
+    $('evidence-model').textContent = m ? [
+      m.algorithm + ' · scikit-learn ' + m.version, m.samples + ' calibration samples from ' + m.ids.length + ' checks',
+      'Flag when score > ' + m.threshold, m.features.join(', '), 'Baseline SHA-256 ' + m.sha256,
+      'Calibration IDs ' + m.ids.join(', ')
+    ].join(' · ') : 'HTTP baseline unavailable';
+  }
+
+  async function refresh() {
+    const version = ++generation;
+    clearTimeout(timer);
+    try {
+      const response = await api('/api/experiment-evidence?id=' + encodeURIComponent(requested));
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (version !== generation) return;
+      if (document.activeElement !== picker || picker.value !== requested) {
+        const options = data.runs.map(r => new Option(when(r.started) + ' · ' + r.id.slice(0,8) +
+          ' · ' + (r.exclusion || r.status), r.id));
+        if (requested && !data.selected) options.unshift(new Option('Pending · ' + requested.slice(0,8), requested));
+        picker.replaceChildren(new Option('Follow latest', ''), ...options);
+        picker.value = requested;
+      }
+      $('evidence-health').textContent = data.online ? 'Analysis worker connected' : 'Worker unavailable · showing saved evidence';
+      $('evidence-health').className = data.online ? 'good' : 'warn';
+      $('research-pdf').hidden = !data.research_pdf;
+      if (data.research_pdf) $('research-pdf').textContent = 'Research PDF · ' + when(data.research_pdf);
+      renderRun(data.selected, data.comparison);
+    } catch {
+      if (version === generation) $('evidence-health').textContent = 'Evidence refresh failed. Retrying…';
+    } finally {
+      if (active && version === generation) timer = setTimeout(refresh, 2000);
+    }
+  }
+  $('research-pdf').onclick = () => { location.href = '/api/research-report.pdf'; };
+  picker.onchange = () => {
+    requested = picker.value;
+    history.replaceState(null, '', requested ? '#experiment-' + requested : location.pathname);
+    renderRun(null);
+    refresh();
+  };
+  $('evidence-save').onclick = () => {
+    if (!current) return;
+    const link = el('a');
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(current,null,2)], {type:'application/json'}));
+    link.download = 'bridgewatch-' + current.id + '.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+  return {toggle(enabled) {
+    if (enabled === active) return;
+    active = enabled;
+    ++generation;
+    clearTimeout(timer);
+    if (enabled) refresh();
+    else renderRun(null);
+  }};
+}
+$('baseline-start').onclick=async()=>{
+ if($('baseline-start').disabled)return;
+ if(!await confirmAction('Record the next 30 seconds as normal traffic?'))return;
+ baselinePending=true;
+ syncRecordingControls();
+ const status=$('baseline-status');
+ try{
+  const r=await sessionPost('/api/baseline/start',{});
+  const data=await r.json();
+  if(!r.ok)throw Error(data.error);
+  latest.demonstration.baseline=data;
+  comparisons(latest);
+  status.textContent='Baseline recording started.';
+ }catch(error){status.textContent=error.message||'Baseline request could not be confirmed.';}
+ finally{baselinePending=false;syncRecordingControls();}
+};
 function chart(name,history,mean){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 320 140');svg.setAttribute('class','chart');svg.setAttribute('role','img');svg.setAttribute('aria-label',name+' packet rate timeline with scenario execution intervals');const max=Math.max(1,mean||0,...history.map(r=>r.rates[name]||0));const start=history[0]?.timestamp||0,end=history.at(-1)?.timestamp||start+1;const x=t=>10+(t-start)/Math.max(1,end-start)*300,y=v=>130-v/max*110;function shape(tag,attrs){const n=document.createElementNS(svg.namespaceURI,tag);for(const [k,v]of Object.entries(attrs))n.setAttribute(k,v);svg.append(n);return n}history.forEach((r,i)=>{if(r.execution==='running')shape('rect',{x:x(r.timestamp),y:0,width:Math.max(2,x(history[i+1]?.timestamp||r.timestamp+1)-x(r.timestamp)),height:140,fill:'#733d49',opacity:'.45'})});if(mean!=null)shape('line',{x1:10,x2:310,y1:y(mean),y2:y(mean),stroke:'#ffc77d','stroke-dasharray':'5 4'});let points=[];function flush(){if(points.length)shape('polyline',{points:points.join(' '),fill:'none',stroke:'#73dfca','stroke-width':2});points=[]}for(const r of history){const v=r.rates[name];if(v==null){flush();continue}points.push(x(r.timestamp)+','+y(v))}flush();return svg}
 function comparisons(d){const b=d.demonstration.baseline,history=d.demonstration.history;$('baseline-state').textContent=b?'Baseline '+b.run_id+' · '+b.status+' · started '+when(b.started_at)+(b.status==='collecting'?' · '+Math.max(0,Math.ceil(b.ends_at-Date.now()/1000))+' seconds remaining':''):'No saved baseline. Open the enterprise viewer and record normal traffic first.';const box=$('charts');box.replaceChildren();for(const name of ['dnp3','mqtt','dmz']){const r=d.traffic[name],mean=b?.status==='complete'?b.summary?.[name]?.mean:null,card=el('div','','card');card.append(el('h3',name.toUpperCase()),el('div',r.packets_per_second==null?'Unavailable':r.packets_per_second+' packets/s','value'),el('p',mean==null?'Baseline unavailable':'Normal mean: '+mean+' packets/s'),chart(name,history,mean));if(mean!=null&&r.packets_per_second!=null){const delta=r.packets_per_second-mean;card.append(el('p',(Math.abs(delta)>Math.max(2,mean)?'Unusual rate change':'Within comparison range')+' · '+(delta>=0?'+':'')+delta.toFixed(1),'warn'))}card.append(el('small',history.length?when(history[0].timestamp)+' — '+when(history.at(-1).timestamp):'Waiting for samples'));box.append(card)}const report=d.scenario_report,s=d.scenario;$('outcome').replaceChildren(el('p','Execution: '+s.status),el('p','Detection: '+(report?report.local_detection?'Expected local rule observed':'Expected local rule not observed':'No completed detection report available')),el('p','Correlation: '+(report?.correlation||'Not established')),el('p','Wazuh indexing: '+(report?.wazuh_indexed||'unverified')));if(report){const details=el('details');details.append(el('summary','Inspect saved scenario report'),el('pre',JSON.stringify(report,null,2)));$('outcome').append(details)}}
 function inspect(item){selected=item.id;const box=$('selected');box.replaceChildren(el('p',item.explanation),el('p',item.correlation+' · run '+(item.run_id||'unavailable'),'warn'),el('p','First: '+when(item.first_seen)+' · Last: '+when(item.last_seen)),el('pre',JSON.stringify(item.evidence,null,2)));}
@@ -73,27 +430,197 @@ function renderContainers(snapshot){
  $('container-age').textContent=snapshot.observed?(age<20?'Live inventory':'Stale inventory')+' · '+when(snapshot.observed):'Waiting for the Windows inventory collector.';
  for(const c of snapshot.services||[]){const tr=el('tr');for(const v of [c.container,c.state,c.health||'No health check',c.addresses.join(', ')])tr.append(el('td',v));box.append(tr)}
 }
-function render(d){latest=d;renderContainers(d.containers||{});$('connection').textContent='Evidence connected · '+new Date().toLocaleTimeString();$('connection').className='good';const s=d.scenario,b=d.demonstration.baseline;$('run').textContent='Execution: '+s.status+' · scenario: '+(s.scenario||'none')+' · run: '+(s.launch_id||'none');$('attack-start').disabled=s.status==='running'||b?.status==='collecting';$('baseline-start').disabled=s.status==='running'||b?.status==='collecting';$('attack-stop').disabled=s.status!=='running';const journey=$('journey');journey.replaceChildren();for(const [stage,name]of Object.entries({'process-reference':'Tank reference (direct MQTT)',...stageNames})){const r=d.receipts[stage],card=el('div','','card'+(r?.fresh?' fresh':''));card.append(el('h3',name),el('div',r?.value==null?'—':Number(r.value).toFixed(1)+'%','value'),el('p',r?.fresh?'Fresh receipt':'Stale / unavailable',r?.fresh?'good':'warn'),el('small',when(r?.observed_at)),el('p',r?.trace_id||'No trace observed','mono'));journey.append(card)}$('trace').textContent='Selected publisher trace: '+(d.correlation.trace_id||'unavailable');$('matches').replaceChildren();for(const [stage,name]of Object.entries(stageNames))$('matches').append(el('p',name+': '+(d.correlation.stages[stage]?'MATCHED':'PENDING / not observed')));health('dnp3',d);health('mqtt',d);$('gateway-health').textContent='HTTP capture: '+d.traffic.dmz.monitor_status+' · follower: '+d.followers.dmz;$('wazuh').textContent='Wazuh indexer: '+d.wazuh.status+' · '+d.wazuh.alerts.length+' returned alerts (separate downstream evidence)';const indexed=$('wazuh-findings');indexed.replaceChildren();for(const a of d.wazuh.alerts){indexed.append(el('p',(a.rule?.description||'Indexed alert')+' · '+(a.timestamp||'unknown time')),el('pre',JSON.stringify(a,null,2)))}if(!d.wazuh.alerts.length)indexed.textContent='No indexed findings available.';comparisons(d);incidents();}
-const notes={
-'fdi':'A false measurement enters the telemetry stream. The HMI or historian could show an incorrect tank level. Compare the reading with the process reference and inspect value-deviation alerts.',
-'replay':'An older measurement appears again as current telemetry. The HMI could hide a real process change. Compare sequence numbers, timestamps and detector findings.',
-'flood':'A burst of MQTT messages increases broker and subscriber workload. Compare packet rate against the normal baseline and check whether fresh readings still arrive.',
-'topic':'A publish targets a topic outside the expected telemetry policy. Inspect the observed topic and broker authorization evidence to determine whether the message was accepted.',
-'dnp3-cold':'A restart request appears on the field link. An accepting device could interrupt polling during restart. Check the function alert and subsequent polling separately.',
-'dnp3-flood':'A burst of field requests can delay routine polls. Compare the DNP3 packet rate and the timing of subsequent measurements with the baseline.'};
-$('explain').onclick=()=>{$('scenario-note').textContent=notes[$('scenario').value]};
-$('scenario').addEventListener('change',()=>{$('scenario-note').textContent=''});
-let frames=[],page=0,fileUrl='';
+function health(name,d){
+ const sample=d.traffic[name],box=$(name+'-health');
+ box.replaceChildren(el('p',sample.monitor_status,sample.fresh?'good':'warn'),
+   el('p',sample.packets_per_second==null?'Packet rate unavailable':sample.packets_per_second+' packets/s'),
+   el('small',d.followers[name]||'Follower heartbeat unavailable'));
+}
+function integrityView(d){
+ const h=d.detector,table=$('integrity-rows');table.replaceChildren();
+ const status=$('detector-status');
+ status.textContent=h.status+(h.assets?' · '+(h.model_source?'Rules + model for '+h.model_source:'Telemetry rules')+' · '+(h.evicted||0)+' pending comparisons evicted · '+(h.journal_errors||0)+' decision log errors':'');
+ for(const [name,unit] of [['dnp3','flow windows'],['mqtt','publishes']]){
+   const model=d.packet_ml?.[name];
+   const issue=model?.error || (name==='dnp3'?d.packet_ml?.capture_error:d.packet_ml?.mqtt_connected===false?'Broker disconnected':null);
+   const detail=issue || (!model?'Worker unavailable':!model.fresh?'Waiting for fresh traffic':
+     model.scored+' '+unit+' scored · latest '+model.label+' ('+(100*model.confidence).toFixed(1)+'%) · '+model.decision+' · '+model.alerts+' alerts');
+   status.append(el('br'),document.createTextNode(name.toUpperCase()+' Random Forest · '+detail));
+ }
+ for(const [asset,a] of Object.entries(h.assets||{})){
+   const row=el('tr'), c=a.comparison;
+   for(const item of [asset,a.state,a.progress_age==null?'—':a.progress_age+'s',c?.reference,c?.historian,c?.trace_id]){
+     row.append(el('td',item??'—',['mismatch','offline'].includes(item)?'bad':item==='matched'?'good':''));
+   }
+   table.append(row);
+ }
+ $('evidence-count').textContent=d.alerts===null?'Local evidence unavailable':d.diagnostics+' checksum diagnostics · '+d.audit+' routine or offline events · '+d.confirmed.length+' exact Wazuh matches in the current window. Other records remain unverified.';
+ const docs=$('confirmed-events');docs.replaceChildren();
+ for(const c of d.confirmed)docs.append(el('p',(c.sensor||'unknown')+' · '+when(c.local_time)+' · '+c.rule+' · '+c.event_id+' → '+c.document,'mono'));
+ if(!d.confirmed.length)docs.append(el('p','No exact event and rule ID match available.'));
+}
+const wazuhSeverityLabels={critical:'Critical',high:'High',medium:'Medium',low:'Low',info:'Informational',unknown:'Unspecified'};
+let wazuhSnapshot={status:'not configured',alerts:[]},wazuhSignature='';
+
+function wazuhSeverity(alert){
+ const severity=String(alert.data?.severity??'').trim().toLowerCase();
+ if(severity==='informational')return 'info';
+ return Object.hasOwn(wazuhSeverityLabels,severity)?severity:'unknown';
+}
+
+function wazuhFieldName(key){
+ return String(key).replace(/_/g,' ').replace(/\b[a-z]/g,letter=>letter.toUpperCase())
+  .replace(/\b(Id|Ip|Utc|Url|Http|Tcp|Mqtt|Dnp3|Ml|Ids|Sid)\b/g,word=>word.toUpperCase());
+}
+
+function appendWazuhField(list,label,value){
+ if(value===null||value===undefined||value==='')return;
+ if(Array.isArray(value)){
+  if(!value.length)return;
+  if(value.some(item=>item!==null&&typeof item==='object')){
+   value.forEach((item,index)=>appendWazuhField(list,`${label} ${index+1}`,item));
+   return;
+  }
+  value=value.map(item=>String(item??'')).join(', ');
+ }else if(typeof value==='object'){
+  for(const [key,item] of Object.entries(value))appendWazuhField(list,`${label} / ${wazuhFieldName(key)}`,item);
+  return;
+ }
+ list.append(el('dt',label),el('dd',String(value)));
+}
+
+function wazuhFieldGroup(title,fields){
+ const list=el('dl','','wazuh-field-list');
+ if(fields&&typeof fields==='object'&&!Array.isArray(fields)){
+  for(const [key,value] of Object.entries(fields))appendWazuhField(list,wazuhFieldName(key),value);
+ }else appendWazuhField(list,title,fields);
+ if(!list.childElementCount)return null;
+ const section=el('section','','wazuh-field-group');
+ section.append(el('h4',title),list);
+ return section;
+}
+
+function wazuhFindingCard(alert,key,open){
+ const data=alert.data||{},rule=alert.rule||{},severity=wazuhSeverity(alert);
+ const details=el('details','','wazuh-finding');
+ details.dataset.severity=severity;
+ details.dataset.finding=key;
+ details.open=open;
+ const summary=el('summary');
+ const level=el('span','','wazuh-finding-level');
+ level.append(el('span',wazuhSeverityLabels[severity],'wazuh-severity'),
+  el('span',`Wazuh level ${rule.level??'—'}`,'wazuh-level'));
+ const main=el('span','','wazuh-finding-main');
+ main.append(el('strong',rule.description||data.rule_id||'Indexed alert'));
+ const metadata=[data.sensor,data.rule_id,data.asset_id].filter(value=>value!==null&&value!==undefined&&value!=='').join(' · ');
+ if(metadata)main.append(el('span',metadata,'wazuh-finding-meta'));
+ const reason=data.evidence?.reason||data.evidence?.description;
+ if(typeof reason==='string'&&reason!==rule.description)main.append(el('span',reason,'wazuh-finding-reason'));
+ const source=data.source||data.source_ip,destination=data.destination||data.destination_ip;
+ if(source||destination)main.append(el('span',`${source||'Unknown source'} → ${destination||'Unknown destination'}`,'wazuh-finding-meta'));
+ const timestamp=el('time',when(alert.timestamp),'wazuh-time');
+ if(alert.timestamp)timestamp.dateTime=String(alert.timestamp);
+ const arrow=el('span','›','wazuh-chevron');
+ arrow.setAttribute('aria-hidden','true');
+ summary.append(level,main,timestamp,arrow);
+
+ const fields=el('div','','wazuh-finding-details');
+ const {evidence,...event}=data;
+ for(const group of [wazuhFieldGroup('Event details',{document_id:alert.id,wazuh_timestamp:alert.timestamp,...event}),
+   wazuhFieldGroup('Wazuh rule',rule),wazuhFieldGroup('Evidence',evidence)]){
+  if(group)fields.append(group);
+ }
+ details.append(summary,fields);
+ return details;
+}
+
+function renderWazuhList(resetScroll=false){
+ const list=$('wazuh-findings'),alerts=wazuhSnapshot.alerts||[];
+ const query=$('wazuh-search').value.trim().toLowerCase(),severity=$('wazuh-severity').value;
+ const open=new Set(Array.from(list.querySelectorAll('details[open]'),item=>item.dataset.finding));
+ const scrollTop=list.scrollTop;
+ const results=document.createDocumentFragment();
+ let count=0;
+ for(const [index,alert] of alerts.entries()){
+  if(severity&&wazuhSeverity(alert)!==severity)continue;
+  if(query&&!JSON.stringify(alert).toLowerCase().includes(query))continue;
+  const key=String(alert.id??alert.data?.event_id??index);
+  results.append(wazuhFindingCard(alert,key,open.has(key)));
+  count++;
+ }
+ $('wazuh-results').textContent=`Showing ${count} of ${alerts.length} alerts · latest 24 hours`;
+ if(!count){
+  const message=alerts.length?'No findings match your filters.':
+   wazuhSnapshot.status==='connected'?'No BridgeWatch alerts in the last 24 hours.':'Findings are unavailable. Check indexer status above.';
+  results.append(el('p',message,'wazuh-empty'));
+ }
+ list.replaceChildren(results);
+ list.scrollTop=resetScroll?0:scrollTop;
+}
+
+function renderWazuh(snapshot){
+ wazuhSnapshot=snapshot||{status:'not configured',alerts:[]};
+ const status=wazuhSnapshot.status||'not configured',badge=$('wazuh-status');
+ badge.dataset.state=status==='connected'?'connected':status==='not configured'?'not-configured':'unavailable';
+ const label=status==='connected'?'Indexer connected':status==='not configured'?'Indexer not configured':'Indexer unavailable';
+ if(badge.textContent!==label)badge.textContent=label;
+ const checked=wazuhSnapshot.checked_at?` · Checked ${when(wazuhSnapshot.checked_at)}`:'';
+ $('wazuh').textContent=(status==='connected'?'Up to 50 recent BridgeWatch alerts':status)+checked;
+ const signature=JSON.stringify([status,wazuhSnapshot.alerts]);
+ if(signature!==wazuhSignature){
+  wazuhSignature=signature;
+  renderWazuhList();
+ }
+}
+for(const id of ['wazuh-search','wazuh-severity'])$(id).addEventListener('input',()=>renderWazuhList(true));
+function render(d){latest=d;integrityView(d);renderContainers(d.containers||{});$('connection').textContent='Evidence connected · '+new Date().toLocaleTimeString();$('connection').className='good';const s=d.scenario;$('run').textContent='Execution: '+s.status+' · scenario: '+(s.scenario||'none')+' · run: '+(s.launch_id||'none');syncRecordingControls();const journey=$('journey');journey.replaceChildren();for(const [stage,name]of Object.entries({'process-reference':'Tank reference (direct MQTT)',...stageNames})){const r=d.receipts[stage],card=el('div','','card'+(r?.fresh?' fresh':''));card.append(el('h3',name),el('div',r?.value==null?'—':Number(r.value).toFixed(1)+'%','value'),el('p',r?.fresh?'Current observation':'Stale / unavailable',r?.fresh?'good':'warn'),el('small',when(r?.observed_at)),el('p',r?.trace_id||'No trace observed','mono'));journey.append(card)}$('trace').textContent='Selected publisher trace: '+(d.correlation.trace_id||'unavailable');$('matches').replaceChildren();for(const [stage,name]of Object.entries(stageNames))$('matches').append(el('p',name+': '+(d.correlation.stages[stage]?'TRACE SEEN':'PENDING / not observed')));health('dnp3',d);health('mqtt',d);$('gateway-health').textContent='HTTP capture: '+d.traffic.dmz.monitor_status+' · follower: '+d.followers.dmz;renderWazuh(d.wazuh);comparisons(d);incidents();}
+let frames=[],page=0,fileUrl='',cursor=-1,timer=0;
+function pausePlayback(){
+ clearTimeout(timer);timer=0;$('pause').disabled=true;$('play').disabled=!frames.length;
+}
+function setFrames(data){
+ pausePlayback();frames=data;cursor=-1;page=0;delete $('playback').dataset.last;
+ $('play').disabled=$('rewind').disabled=!frames.length;
+ $('playback').textContent=frames.length+' frames available';showFrames();
+}
+function advanceFrame(){
+ const n=performance.now(),speed=Number($('speed').value);
+ while(cursor+1<frames.length&&frames[cursor+1][6]<=recorded+(n-wall)*speed)cursor++;
+ if(cursor>=0&&$('playback').dataset.last!==String(cursor)){
+   $('playback').dataset.last=String(cursor);
+   page=Math.floor(cursor/25);showFrames();
+   $('playback').textContent='Frame '+(cursor+1)+' of '+frames.length+' · '+frames[cursor][1]+' UTC';
+ }
+ if(cursor+1>=frames.length){pausePlayback();return}
+ timer=setTimeout(advanceFrame,40);
+}
+let wall=0,recorded=0;
+$('play').onclick=()=>{
+ if(!frames.length)return;
+ pausePlayback();if(cursor===frames.length-1)cursor=-1;
+ wall=performance.now();recorded=frames[Math.max(cursor,0)][6];
+ $('pause').disabled=false;$('play').disabled=true;advanceFrame();
+};
+$('pause').onclick=pausePlayback;$('rewind').onclick=()=>setFrames(frames);
+$('speed').onchange=()=>{if(timer)$('play').onclick()};
+$('pcap-file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;
+ setFrames([]);$('download-pcap').hidden=true;
+ try{
+   if(file.size>8388608)throw Error('Select a PCAP under 8 MiB.');
+   setFrames(readFrames(await file.arrayBuffer()));
+   $('capture-status').textContent='Offline capture · '+file.name;
+ }catch(error){$('capture-status').textContent=error.message}
+};
 function showFrames(){
  const body=$('packet-rows');body.replaceChildren();
- for(const row of frames.slice(page*25,page*25+25)){const tr=el('tr');for(const v of row.slice(0,5))tr.append(el('td',v));
- const cell=el('td',row[5].length?'':'—');
- for(const id of row[5]){const btn=el('button',id);btn.onclick=()=>inspectPacketTrace(id);cell.append(btn)}
- tr.append(cell);body.append(tr)}
+ for(const row of frames.slice(page*25,page*25+25)){const tr=el('tr');if(row[0]===cursor+1)tr.className='good';for(const v of row.slice(0,5))tr.append(el('td',v));
+ tr.append(el('td',row[5]));body.append(tr)}
  $('prev-packets').disabled=page===0;$('next-packets').disabled=(page+1)*25>=frames.length;
 }
 $('prev-packets').onclick=()=>{page--;showFrames()};$('next-packets').onclick=()=>{page++;showFrames()};
 let lookupNumber=0;
+$('lookup-trace').onclick=()=>{const id=$('lookup-id').value.trim();if(id)inspectPacketTrace(id)};
 async function inspectPacketTrace(id){
  const request=++lookupNumber,box=$('packet-trace');box.replaceChildren(el('h3',id));
  try{
@@ -107,13 +634,15 @@ async function inspectPacketTrace(id){
  }catch(e){if(request===lookupNumber)box.append(el('p','Trace lookup unavailable'))}
 }
 function readFrames(buffer){
+ if(buffer.byteLength<24)throw Error('Incomplete PCAP header.');
  const v=new DataView(buffer), little=[0xd4,0x4d].includes(v.getUint8(0));
  const magic=v.getUint32(0,little),scale=magic===0xa1b23c4d?1e9:1e6,link=v.getUint32(20,little)&65535;
+ if(![0xa1b2c3d4,0xa1b23c4d].includes(magic))throw Error('Select a classic PCAP file.');
  const rows=[];
  for(let pos=24;pos+16<=buffer.byteLength;){
    const sec=v.getUint32(pos,little),sub=v.getUint32(pos+4,little),cap=v.getUint32(pos+8,little),wire=v.getUint32(pos+12,little);
-   const data=pos+16,end=data+cap; if(end>buffer.byteLength)break;
-   let src='Unavailable',dst='Unavailable';const ids=new Set();
+   const data=pos+16,end=data+cap; if(end>buffer.byteLength||rows.length>=50000)throw Error('Truncated capture or over 50,000 frames.');
+   let src='Unavailable',dst='Unavailable';let service='—';
    const off=({1:14,113:16,276:20})[link],typeAt=({1:12,113:14,276:0})[link];
    if(off!==undefined && data+off+20<=end && v.getUint16(data+typeAt)===0x800){
      const ip=data+off, addr=p=>Array.from(new Uint8Array(buffer,p,4)).join('.');
@@ -121,33 +650,30 @@ function readFrames(buffer){
      src=label(addr(ip+12));dst=label(addr(ip+16));
      const tcp=ip+4*(v.getUint8(ip)&15);
      if(v.getUint8(ip+9)===6 && !(v.getUint16(ip+6)&8191) && tcp+4<=end){src+=':'+v.getUint16(tcp);dst+=':'+v.getUint16(tcp+2);
-       if(tcp+20<=end && (v.getUint16(tcp)===1883 || v.getUint16(tcp+2)===1883)){
-         const header=(v.getUint8(tcp+12)>>4)*4,start=tcp+header;
-         if(header>=20 && start<end){
-           const payload=new TextDecoder().decode(new Uint8Array(buffer,start,end-start));
-           for(const match of payload.matchAll(/"trace_id"\s*:\s*"([\w:.-]{1,200})"/g))ids.add(match[1]);
-         }
-       }
+       const ports=[v.getUint16(tcp),v.getUint16(tcp+2)];
+       service=ports.includes(8883)?'MQTT / TLS':ports.includes(20000)?'DNP3':ports.includes(1883)?'MQTT':'TCP';
      }
    }
-   rows.push([rows.length+1,new Date((sec+sub/scale)*1000).toISOString().slice(11,23),src,dst,wire,[...ids]]);pos=end;
+   rows.push([rows.length+1,new Date((sec+sub/scale)*1000).toISOString().slice(11,23),src,dst,wire,service,(sec+sub/scale)*1000]);pos=end;
  }
  return rows;
 }
 $('capture-now').onclick=async()=>{
  const btn=$('capture-now'),status=$('capture-status'),link=$('download-pcap'),point=$('capture-point').value;
+ if(btn.disabled)return;
  if(!await confirmAction('Record a 10-second PCAP at '+$('capture-point').selectedOptions[0].text+'?'))return;
- ++lookupNumber;$('packet-trace').replaceChildren();btn.disabled=true;link.hidden=true;frames=[];page=0;showFrames();status.textContent='Collecting ten seconds of traffic…';
+ capturePending=true;syncRecordingControls();
+ ++lookupNumber;$('packet-trace').replaceChildren();link.hidden=true;setFrames([]);status.textContent='Collecting ten seconds of traffic…';
 
  try{
  const r=await api('/api/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({point})});
  if(!r.ok)throw Error((await r.json()).error);
- const buf=await r.arrayBuffer();frames=readFrames(buf);showFrames();
+ const buf=await r.arrayBuffer();setFrames(readFrames(buf));
  if(fileUrl)URL.revokeObjectURL(fileUrl);fileUrl=URL.createObjectURL(new Blob([buf],{type:'application/vnd.tcpdump.pcap'}));
  link.href=fileUrl;link.download=point+'-'+new Date().toISOString().replace(/:/g,'-')+'.pcap';link.hidden=false;
  status.textContent=frames.length+' frames captured at '+point+'. Frame times are UTC.';
- }catch(e){status.textContent=e.message}finally{btn.disabled=false}
+ }catch(e){status.textContent=e.message}finally{capturePending=false;syncRecordingControls()}
 };
 
-async function refresh(){try{const response=await api('/api/overview',{cache:'no-store'});if(!response.ok)throw Error();render(await response.json())}catch(e){$('connection').textContent='Evidence service unavailable — displayed values may be stale';$('connection').className='bad';for(const id of ['attack-start','baseline-start','attack-stop'])$(id).disabled=true}finally{setTimeout(refresh,2000)}}if(sessionStorage.getItem('bw-token'))refresh();
+async function refresh(){if(!role){setTimeout(refresh,1000);return}try{const response=await api('/api/overview',{cache:'no-store'});if(!response.ok)throw Error();const data=await response.json();overviewAvailable=true;render(data)}catch(e){overviewAvailable=false;$('connection').textContent='Evidence service unavailable — displayed values may be stale';$('connection').className='bad';syncRecordingControls()}finally{setTimeout(refresh,2000)}}refresh();
 </script></body></html>

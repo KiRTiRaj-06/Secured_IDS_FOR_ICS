@@ -1,4 +1,4 @@
-FROM jasonish/suricata:8.0.2
+FROM jasonish/suricata:8.0.8@sha256:d5a3a1785299ab40918d465e54fedf8e3afeeedba76bb64b0cc74dbc20bda2c3
 
 # Install the ET Open snapshot during build so passive sensors start offline.
 RUN suricata-update --no-reload \

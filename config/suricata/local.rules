@@ -17,4 +17,4 @@ alert tcp any any -> any 20000 (msg:"OT LAB DNP3 STOP APPLICATION violates read-
 alert mqtt any any -> any any (msg:"OT LAB MQTT control namespace publish"; flow:to_server,established; mqtt.publish.topic; content:"/control/"; startswith; sid:9000020; rev:1; classtype:attempted-admin;)
 # Packet-volume heuristics, not confirmed DoS. Calibrate against benign captures.
 alert tcp any any -> any 20000 (msg:"OT LAB DNP3 high packet volume"; flow:to_server; detection_filter:track by_src,count 100,seconds 2; sid:9000021; rev:1; classtype:attempted-dos;)
-alert tcp any any -> any 1883 (msg:"OT LAB MQTT high packet volume"; flow:to_server; detection_filter:track by_src,count 100,seconds 2; sid:9000022; rev:1; classtype:attempted-dos;)
+alert tcp any any -> any [1883,8883] (msg:"OT LAB MQTT high packet volume"; flow:to_server; detection_filter:track by_src,count 100,seconds 2; sid:9000022; rev:2; classtype:attempted-dos;)

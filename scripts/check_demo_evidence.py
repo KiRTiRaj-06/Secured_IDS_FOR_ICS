@@ -16,14 +16,15 @@ class DemoEvidenceChecks(unittest.TestCase):
     def test_baseline_api_authorization_and_attack_exclusion(self):
         class Request:
             path = '/api/baseline/start'
-            authorized = lambda self: True
+            read_json = ids_dashboard.Handler.read_json
             send_json = lambda self, status, value: setattr(self, 'result', (status, value))
         with tempfile.TemporaryDirectory() as folder:
             store = DemoEvidence(folder)
             request = Request()
-            body = json.dumps({'admin_password': 'valid-admin-password'}).encode()
+            body = b'{}'
+            cookie = ids_dashboard.SESSIONS.start('admin').split(';', 1)[0]
             request.headers = {'Host': '127.0.0.1:8092', 'Origin': 'http://127.0.0.1:8092',
-                               'Content-Type': 'application/json', 'Content-Length': str(len(body))}
+                               'Content-Type': 'application/json', 'Content-Length': str(len(body)), 'Cookie': cookie}
             with patch.object(ids_dashboard, 'DEMO', store), patch.object(ids_dashboard, 'ADMIN_PASSWORD', 'valid-admin-password'), patch.object(ids_dashboard.SCENARIOS, 'snapshot', return_value={'status': 'running'}):
                 request.rfile = io.BytesIO(body)
                 ids_dashboard.Handler.do_POST(request)
@@ -37,7 +38,7 @@ class DemoEvidenceChecks(unittest.TestCase):
                 request.path = '/api/scenario/start'
                 request.rfile = io.BytesIO(body)
                 ids_dashboard.Handler.do_POST(request)
-                self.assertEqual(request.result[0], 409)
+                self.assertEqual(request.result[0], 404)
 
     def test_baseline_survives_restart_and_rejects_overlap(self):
         with tempfile.TemporaryDirectory() as folder:

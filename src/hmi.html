@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operator HMI | BridgeWatch Lab</title>
+<style>
+:root{font:16px system-ui,sans-serif;color:#dceaf2;background:#08131e;color-scheme:dark}*{box-sizing:border-box}body{margin:0}header{padding:1.5rem 4%;border-bottom:1px solid #294256}h1{margin:.2rem 0 1rem}nav{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}a{color:#73dfca}main{max-width:64rem;margin:auto;display:grid;grid-template-columns:1.15fr 1fr;gap:1rem;padding:1.5rem}.panel{min-width:0;padding:1.4rem;border-radius:12px;background:#102131;border:1px solid #294256}h2{margin:0 0 1rem;color:#fff}.reading{font-size:2.5rem;font-weight:700;margin:.5rem 0}.muted{color:#a6b9ca}.status{color:#73dfca}.warning{color:#ffc77d}meter{display:block;width:100%;height:1.8rem}.controls{display:grid;gap:.65rem}.controls button{display:flex;justify-content:space-between;gap:1rem;padding:.8rem;border-radius:6px;border:1px solid #54728a;background:#162e42;color:inherit;font:inherit;text-align:left;cursor:pointer}.controls button:disabled{opacity:.55;cursor:default}button:focus-visible,a:focus-visible{outline:2px solid #73dfca;outline-offset:3px}@media(max-width:680px){main{grid-template-columns:1fr;padding:1rem}}
+[hidden]{display:none!important}.session-panel{max-width:28rem;margin:3rem auto;padding:1.5rem;border:1px solid #54728a;border-radius:12px;background:#102131;color:#e7f2f8}.session-panel p{line-height:1.5}.session-panel label{display:grid;gap:.35rem;margin:1rem 0}.session-panel input,.session-panel select,.session-panel button,#sign-out{font:inherit;padding:.65rem .8rem;border:1px solid #54728a;border-radius:6px;background:#162e42;color:#e7f2f8}.session-panel button,#sign-out{cursor:pointer}.session-panel :focus-visible,#sign-out:focus-visible{outline:2px solid #73dfca;outline-offset:3px}
+</style></head>
+<body>
+<header><h1>Operator HMI</h1><nav aria-label="Demo pages"><a href="/">Operator HMI</a> <a href="/plant">Training plant</a> <a href="/demo">Guided demo</a> <a href="https://localhost:__IDS_PORT__/">BridgeWatch</a> <a href="https://localhost:8443/">Enterprise viewer</a> <button id="sign-out" hidden>Sign out</button></nav></header>
+<form id="sign-in" class="session-panel" aria-label="Sign in to the lab">
+  <h2>Sign in</h2>
+  <p>Use the viewer password to observe the process or the administrator password to operate the simulated tank.</p>
+  <label>Access <select id="sign-in-role"><option value="viewer">Viewer</option><option value="operator">Operator</option></select></label>
+  <label>Password <input id="sign-in-password" type="password" autocomplete="current-password" required></label>
+  <button type="submit">Sign in</button>
+  <p id="sign-in-message" role="status"></p>
+</form>
+<main id="demo-content" hidden>
+  <section class="panel" aria-labelledby="tank-title">
+    <h2 id="tank-title">Storage tank · PLC-T01</h2>
+    <p id="connection" class="muted" role="status">Waiting for telemetry</p>
+    <output class="reading" id="reading">—</output>
+    <meter id="level" min="0" max="100" value="0" aria-label="Tank level"></meter>
+    <p class="muted" id="details"></p>
+  </section>
+  <section class="panel" aria-labelledby="control-title">
+    <h2 id="control-title">Simulator controls</h2>
+    <p id="permission" class="muted"></p>
+    <div class="controls">
+      <button id="inlet" type="button" disabled>Inlet valve <strong>—</strong></button>
+      <button id="pump" type="button" disabled>Transfer pump <strong>—</strong></button>
+    </div>
+    <p id="result" role="status"></p>
+  </section>
+</main>
+<script>__HMI_SESSION_SCRIPT__</script>
+<script>
+const byId = id => document.getElementById(id);
+const controls = [
+    {button: byId('inlet'), key: 'inlet_open', command: 'set_inlet'},
+    {button: byId('pump'), key: 'pump_enabled', command: 'set_pump'},
+];
+let reading = null;
+let pending = false;
+let polling = false;
+
+function updateControls() {
+    const operator = labSession.role === 'operator';
+    byId('permission').textContent = operator ? 'Changes apply to the simulated tank.' : 'Viewer access is read-only.';
+    for (const {button, key} of controls) {
+        const value = reading?.connected ? reading.process_state?.[key] : undefined;
+        button.disabled = pending || !operator || typeof value !== 'boolean';
+        button.querySelector('strong').textContent = typeof value === 'boolean' ? (value ? 'On' : 'Off') : '—';
+    }
+}
+
+async function refresh() {
+    if (!labSession.role || polling) return;
+    polling = true;
+    try {
+        reading = await labSession.request('/api/state');
+        const fresh = reading.connected && Number.isFinite(reading.value);
+        byId('reading').textContent = fresh ? reading.value.toFixed(1) + '%' : '—';
+        byId('level').hidden = !fresh;
+        if (fresh) byId('level').value = reading.value;
+        byId('connection').textContent = fresh ? 'Live simulator telemetry' : 'Waiting for fresh telemetry';
+        byId('connection').className = fresh ? 'status' : 'warning';
+        byId('details').textContent = fresh ? 'Sequence ' + reading.sequence + ' · ' + new Date(reading.timestamp).toLocaleTimeString() : '';
+    } catch {
+        reading = null;
+        byId('reading').textContent = '—';
+        byId('level').hidden = true;
+        byId('details').textContent = '';
+        byId('connection').textContent = 'Telemetry unavailable';
+        byId('connection').className = 'warning';
+    } finally {
+        polling = false;
+        updateControls();
+    }
+}
+
+for (const {button, key, command} of controls) {
+    button.addEventListener('click', async () => {
+        const current = reading?.process_state?.[key];
+        if (button.disabled || typeof current !== 'boolean') return;
+        pending = true;
+        updateControls();
+        try {
+            await labSession.request('/api/command', {command, value: !current});
+            byId('result').textContent = 'Command accepted. Waiting for the next simulator reading.';
+        } catch (error) {
+            byId('result').textContent = error.message;
+        } finally {
+            pending = false;
+            await refresh();
+            updateControls();
+        }
+    });
+}
+document.addEventListener('lab-session', () => { updateControls(); refresh(); });
+labSession.ready.then(refresh);
+setInterval(refresh, 1500);
+</script>
+</body></html>

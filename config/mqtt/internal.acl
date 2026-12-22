@@ -1,0 +1,25 @@
+user detector
+topic read ot/lab/telemetry/+
+
+user hmi
+topic read ot/lab/telemetry/+
+topic write ot/lab/command
+
+user process
+topic read ot/lab/command
+topic write ot/lab/telemetry/process
+
+user historian
+topic write ot/lab/telemetry/historian
+
+user simulator
+topic write ot/lab/telemetry/simulated
+
+user gateway
+topic write ot/lab/telemetry/gateway
+
+user enterprise
+topic read ot/lab/telemetry/historian
+
+user bridge
+topic read ot/lab/telemetry/historian

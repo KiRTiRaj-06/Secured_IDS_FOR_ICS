@@ -9,8 +9,9 @@ https://enterprise-proxy:8443, https://localhost:8443 {
     log
     log enterprise_denials {
         no_hostname
-        output file /lab-output/alerts.jsonl {
-            roll_disabled
+        output net unixgram//run/lab-alerts/collector.sock {
+            dial_timeout 250ms
+            soft_start
         }
         format filter {
             wrap json {
@@ -23,6 +24,13 @@ https://enterprise-proxy:8443, https://localhost:8443 {
             }
         }
     }
+    @icon {
+        method GET HEAD
+        path /favicon.ico
+    }
+    handle @icon {
+        respond 204
+    }
     @view {
         method GET
         path / /api/telemetry
@@ -32,10 +40,17 @@ https://enterprise-proxy:8443, https://localhost:8443 {
         path /api/login /api/logout
     }
     handle @view {
-        reverse_proxy it-ot-gateway:8080
+        reverse_proxy it-ot-gateway:8080 {
+            header_up X-Lab-Client-IP {http.request.remote.host}
+        }
     }
     handle @session {
-        reverse_proxy it-ot-gateway:8080
+        request_body {
+            max_size 2KB
+        }
+        reverse_proxy it-ot-gateway:8080 {
+            header_up X-Lab-Client-IP {http.request.remote.host}
+        }
     }
     handle {
         log_name enterprise_denials
@@ -45,6 +60,11 @@ https://enterprise-proxy:8443, https://localhost:8443 {
         log_append protocol HTTPS
         log_append source {http.request.remote.host}
         log_append destination enterprise-proxy
+        log_append source_ip {http.request.remote.host}
+        log_append destination_ip {http.request.local.host}
+        log_append source_port {http.request.remote.port}
+        log_append destination_port {http.request.local.port}
+        log_append transport TCP
         log_append method {http.request.method}
         log_append path {http.request.uri.path}
         log_append request_id {http.request.uuid}

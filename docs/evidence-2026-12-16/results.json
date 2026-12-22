@@ -1,0 +1,125 @@
+{
+  "policy": {
+    "points": {
+      "pump_activity_pct": {
+        "minimum": 0.0,
+        "maximum": 100.0,
+        "max_delta": 20.0
+      },
+      "reservoir_level_pct": {
+        "minimum": 0.0,
+        "maximum": 100.0,
+        "max_delta": 20.0
+      },
+      "tank_level_pct": {
+        "minimum": 0.0,
+        "maximum": 100.0,
+        "max_delta": 20.0
+      }
+    },
+    "rate_limit_messages": 10,
+    "rate_window_seconds": 2.0
+  },
+  "features": [
+    "value",
+    "value_delta",
+    "sequence_delta",
+    "elapsed_seconds",
+    "window_count"
+  ],
+  "sklearn": "1.9.1",
+  "threshold": 0.5,
+  "train_rows": 626,
+  "test_rows": 164,
+  "train_run_ids": [
+    "demo-benign-001",
+    "demo-benign-01",
+    "demo-fdi-01",
+    "demo-flood-001",
+    "demo-replay-001",
+    "fdi-002",
+    "fdi-003",
+    "flood-001",
+    "live-benign-001",
+    "live-fdi-001",
+    "live-flood-001",
+    "live-replay-001",
+    "replay-001"
+  ],
+  "test_run_ids": [
+    "benign-001",
+    "demo-fdi-001",
+    "demo-flood-01",
+    "demo-replay-01",
+    "fdi-001"
+  ],
+  "window_resets": [
+    "demo-benign-001",
+    "demo-flood-001",
+    "demo-replay-001",
+    "flood-001",
+    "flood-001",
+    "live-benign-001",
+    "live-benign-001",
+    "live-replay-001"
+  ],
+  "scope": "Event decisions before suppression, excluding availability and cross-channel checks. Synthetic patterns repeat across runs. Legacy labels inferred from simulator positions.",
+  "explicit_labels": 0,
+  "synthetic_sha256": "02c6a6fe6bedfa995b63cfc486e0506377d02d64b2afe62b24c6cf7d7f45f71e",
+  "comparisons": {
+    "rules": {
+      "normal_anomaly_matrix": [
+        [
+          29,
+          0
+        ],
+        [
+          10,
+          125
+        ]
+      ],
+      "anomaly": {
+        "precision": 1.0,
+        "recall": 0.9259259259259259,
+        "f1-score": 0.9615384615384616,
+        "support": 135.0
+      }
+    },
+    "forest": {
+      "normal_anomaly_matrix": [
+        [
+          29,
+          0
+        ],
+        [
+          1,
+          134
+        ]
+      ],
+      "anomaly": {
+        "precision": 1.0,
+        "recall": 0.9925925925925926,
+        "f1-score": 0.9962825278810409,
+        "support": 135.0
+      }
+    },
+    "combined": {
+      "normal_anomaly_matrix": [
+        [
+          29,
+          0
+        ],
+        [
+          1,
+          134
+        ]
+      ],
+      "anomaly": {
+        "precision": 1.0,
+        "recall": 0.9925925925925926,
+        "f1-score": 0.9962825278810409,
+        "support": 135.0
+      }
+    }
+  }
+}

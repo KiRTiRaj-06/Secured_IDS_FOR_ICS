@@ -1,0 +1,171 @@
+name: bridgewatch-attack-console
+services:
+  attack-console:
+    build:
+      context: .
+      dockerfile: attack-console/Dockerfile
+    container_name: ics-attack-console
+    labels:
+      org.bridgewatch.map-project: "${BRIDGEWATCH_PROJECT:-ics-secure-ids}"
+    environment:
+      ATTACK_CONSOLE_BIND: 0.0.0.0
+      CONSOLE_NETWORK: experiment-net
+      CONSOLE_HOST_PORT: "${ATTACK_CONSOLE_PORT:-8094}"
+      LAB_IDS_PORT: "${IDS_DASHBOARD_PORT:-8092}"
+    ports:
+      - "127.0.0.1:${ATTACK_CONSOLE_PORT:-8094}:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 80
+    mem_limit: 192m
+    cpus: 1.0
+    networks: [experiment-net]
+    secrets: [console_password]
+    volumes:
+      - ./reports/live-runs:/reports:ro
+      - ./reports/wazuh-demo:/wazuh-demo:ro
+      - ./output/detector-checks/requests:/requests
+      - ./output/detector-checks/results:/results:ro
+      - ./output:/observations:ro
+      - experiment-history:/var/lib/experiments
+    depends_on:
+      experiment-mqtt:
+        condition: service_started
+    init: true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 20s
+      timeout: 4s
+      start_period: 5s
+      retries: 3
+
+  experiment-receiver:
+    profiles: ["archived-http"]
+    build:
+      context: .
+      dockerfile: attack-console/Dockerfile
+      target: receiver
+    container_name: ics-experiment-receiver
+    labels:
+      org.bridgewatch.map-project: "${BRIDGEWATCH_PROJECT:-ics-secure-ids}"
+    networks: [experiment-net]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    init: true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 15s
+      start_period: 5s
+      start_interval: 1s
+      timeout: 4s
+      retries: 3
+
+  experiment-relay:
+    build: .
+    container_name: ics-experiment-relay
+    labels:
+      org.bridgewatch.map-project: "${BRIDGEWATCH_PROJECT:-ics-secure-ids}"
+    command: ["python", "-m", "ics_ids.tcp_relay"]
+    environment:
+      ALERT_SOCKET: /run/lab-alerts/collector.sock
+      RELAY_VALIDATION_ONLY: "1"
+      AUTHORIZED_DNP3_CLIENT_HOST: experiment-mqtt
+      UNAPPROVED_ALERT_COOLDOWN_SECONDS: "0"
+    networks: [experiment-net]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    init: true
+    volumes:
+      - main-alert-channel:/run/lab-alerts:ro
+    restart: unless-stopped
+
+  experiment-mqtt:
+    image: eclipse-mosquitto:2
+    container_name: ics-experiment-mqtt
+    labels:
+      org.bridgewatch.map-project: "${BRIDGEWATCH_PROJECT:-ics-secure-ids}"
+    command: ["mosquitto", "-c", "/mosquitto/config/experiment-validation.conf"]
+    networks: [experiment-net]
+    volumes:
+      - ./config/mqtt/experiment-validation.conf:/mosquitto/config/experiment-validation.conf:ro
+      - ./config/mqtt/experiment-validation.acl:/mosquitto/config/experiment-validation.acl:ro
+      - mqtt-validation-logs:/mosquitto/log
+    restart: unless-stopped
+
+  mqtt-validation-bridge:
+    build:
+      context: .
+      dockerfile: attack-console/Dockerfile
+    command: ["python", "mqtt_validation_bridge.py"]
+    user: "1883:1883"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    init: true
+    networks: [experiment-net]
+    secrets: [console_password]
+    volumes:
+      - mqtt-validation-logs:/broker-log:ro
+      - ./output/detector-checks/requests:/requests
+    depends_on:
+      - experiment-mqtt
+    restart: unless-stopped
+
+  experiment-sensor:
+    profiles: ["archived-http"]
+    image: ics-ids-suricata:et-open
+    pull_policy: never
+    network_mode: service:experiment-receiver
+    depends_on:
+      experiment-receiver:
+        condition: service_healthy
+    command: ["--runmode", "single", "-i", "eth0", "-c", "/rules/experiment.yaml",
+              "-S", "/rules/experiment.rules", "--init-errors-fatal", "-l", "/logs"]
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./config/suricata/experiment.rules:/rules/experiment.rules:ro
+      - ./config/suricata/experiment.yaml:/rules/experiment.yaml:ro
+      - ./output/experiment-sensor:/logs
+    restart: unless-stopped
+
+  experiment-analysis:
+    profiles: ["archived-http"]
+    build: .
+    command: ["python", "-m", "ics_ids.experiment_evidence"]
+    network_mode: none
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - experiment-history:/history:ro
+      - ./output:/evidence:ro
+      - ./output/experiment-analysis:/analysis
+    depends_on:
+      attack-console:
+        condition: service_healthy
+      experiment-sensor:
+        condition: service_started
+    restart: unless-stopped
+
+networks:
+  experiment-net:
+    driver: bridge
+
+secrets:
+  console_password:
+    file: ./.secrets/attack-console-password.txt
+
+volumes:
+  experiment-history:
+  mqtt-validation-logs:
+  main-alert-channel:
+    external: true
+    name: "${BRIDGEWATCH_PROJECT:-ics-secure-ids}_alert-channel"

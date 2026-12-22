@@ -23,7 +23,7 @@ class DetectionPolicy:
 
 
 def load_policy() -> DetectionPolicy:
-    policy_path = Path(os.getenv("IDS_POLICY_PATH", "/app/config/ids-policy.json"))
+    policy_path = Path(os.getenv("IDS_POLICY_PATH", Path(__file__).resolve().parents[1] / "config" / "ids-policy.json"))
     raw = json.loads(policy_path.read_text(encoding="utf-8"))
     points = {
         name: PointPolicy(

@@ -31,8 +31,10 @@ def record(db, event):
 def main():
     import paho.mqtt.client as mqtt
     from .flow_evidence import receipt
+    from .mqtt_security import configure_tls
     db = connect()
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="site-historian")
+    configure_tls(client)
     client.connect_async(os.getenv("MQTT_HOST", "mosquitto"), int(os.getenv("MQTT_PORT", "1883")))
     client.loop_start()
     try:
@@ -56,7 +58,10 @@ def main():
             with db:
                 db.execute("""UPDATE observations SET published_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now')
                               WHERE trace_id=?""", (row[0],))
-            receipt("L3-mqtt-publish", json.loads(row[1]))
+            try:
+                receipt("L3-mqtt-publish", json.loads(row[1]))
+            except OSError as exc:
+                print(f"MQTT receipt unavailable: {exc.strerror}", flush=True)
     finally:
         client.disconnect()
         client.loop_stop()

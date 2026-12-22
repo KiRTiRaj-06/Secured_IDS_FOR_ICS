@@ -1,0 +1,14 @@
+**
+!src/
+!src/web_security.py
+!src/wazuh_demo.py
+!attack-console/
+!attack-console/server.py
+!attack-console/experiments.py
+!attack-console/mqtt_validation.py
+!attack-console/mqtt_validation_bridge.py
+!attack-console/receiver.py
+!attack-console/index.html
+!attack-console/console.css
+!attack-console/console.js
+!attack-console/catalogue.json

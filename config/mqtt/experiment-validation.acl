@@ -1,0 +1,2 @@
+# The validation bridge authenticates individual fixture requests separately.
+topic readwrite bridgewatch/validation/request

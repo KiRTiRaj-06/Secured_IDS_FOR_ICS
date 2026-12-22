@@ -1,4 +1,4 @@
-"""Poll the lab DNP3 outstation and publish its analog point to MQTT."""
+"""Store consistent lab DNP3 observations for the historian publisher."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from uuid import uuid4
 from .site_historian import connect, record
 from dnp3_python.dnp3station.master_new import MyMasterNew
 from .flow_evidence import receipt
-from .training_assets import ASSETS
+from .training_assets import ASSETS, SAMPLE_TIME_INDEX, SESSION_INDEX
 
 
 DNP3_HOST = os.getenv("DNP3_HOST", "dnp3-outstation")
@@ -19,9 +19,6 @@ DNP3_SOURCE = os.getenv("DNP3_SOURCE", "dnp3-outstation")
 DNP3_PORT = int(os.getenv("DNP3_PORT", "20000"))
 MASTER_ADDRESS = int(os.getenv("DNP3_MASTER_ADDRESS", "2"))
 OUTSTATION_ADDRESS = int(os.getenv("DNP3_OUTSTATION_ADDRESS", "1"))
-MQTT_HOST = os.getenv("MQTT_HOST", "mosquitto")
-MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
-MQTT_TOPIC = os.getenv("MQTT_TOPIC", "ot/lab/telemetry")
 POLL_INTERVAL = max(1.0, float(os.getenv("DNP3_POLL_INTERVAL", "3.0")))
 
 
@@ -35,17 +32,28 @@ def main() -> None:
     )
     dnp3.start()
     db = connect()
-    sequence = 0
-    run_id = "dnp3-live-" + uuid4().hex[:8]
+    sequences = {asset['asset_id']: 0 for asset in ASSETS}
+    run_id = "dnp3-live-" + uuid4().hex
     try:
         while True:
             for asset in ASSETS:
+                before = dnp3.get_val_by_group_variation_index(30, 6, SAMPLE_TIME_INDEX)
+                session = dnp3.get_val_by_group_variation_index(30, 6, SESSION_INDEX)
                 value = dnp3.get_val_by_group_variation_index(30, 6, asset['value_index'])
                 process_sequence = dnp3.get_val_by_group_variation_index(30, 6, asset['sequence_index'])
-                if value is not None and process_sequence is not None and process_sequence > 0:
-                    sequence += 1
+                after = dnp3.get_val_by_group_variation_index(30, 6, SAMPLE_TIME_INDEX)
+                if (not before or before != after or not 0 < before < 253402300799000
+                        or not session or not 0 < session < 2**48 or int(session) != session):
+                    print("Waiting for a consistent DNP3 snapshot", flush=True)
+                    continue
+                if (value is not None and -1e9 <= value <= 1e9 and process_sequence is not None
+                        and 0 < process_sequence < 2**53 and int(process_sequence) == process_sequence):
+                    sequences[asset['asset_id']] += 1
+                    sequence = sequences[asset['asset_id']]
                     event = {
-                        "schema_version": 1,
+                        "schema_version": 2,
+                        "process_session": int(session),
+                        "sample_time": datetime.fromtimestamp(before / 1000, timezone.utc).isoformat(),
                         "timestamp": datetime.now(timezone.utc).isoformat(),
                         "run_id": run_id,
                         "sensor": "dnp3-gateway",
@@ -64,7 +72,10 @@ def main() -> None:
                         "trace_stage": "L3-dnp3-to-mqtt",
                     }
                     record(db, event)
-                    receipt("L3-historian-commit", event)
+                    try:
+                        receipt("L3-historian-commit", event)
+                    except OSError as exc:
+                        print(f"Historian receipt unavailable: {exc.strerror}", flush=True)
                     print(json.dumps({"stored": event}), flush=True)
                 else:
                     print("DNP3 poll returned no analog value yet", flush=True)

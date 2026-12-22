@@ -1,0 +1,4 @@
+# Observation only. The correlator requires a decoded HTTP transaction as well.
+alert http any any -> any 8080 (msg:"BridgeWatch experiment receipt observed"; flow:established,to_server; http.uri; content:"/receipt/"; startswith; sid:9000100; rev:1;)
+alert http any any -> any 8080 (msg:"BridgeWatch experiment unexpected request method"; flow:established,to_server; http.uri; content:"/receipt/"; startswith; http.method; content:!"GET"; sid:9000101; rev:1;)
+alert http any 8080 -> any any (msg:"BridgeWatch experiment unexpected response"; flow:established,to_client; http.stat_code; content:!"200"; sid:9000102; rev:1;)

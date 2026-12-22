@@ -10,20 +10,7 @@ from pathlib import Path
 from typing import Any
 
 
-def load_alerts(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
-        return []
-    alerts: list[dict[str, Any]] = []
-    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError as error:
-            raise ValueError(f"Invalid JSON on line {line_number} of {path}: {error}") from error
-        if isinstance(value, dict):
-            alerts.append(value)
-    return alerts
+from .evidence import read_json_lines
 
 
 def load_object(path: Path) -> dict[str, Any] | None:
@@ -73,6 +60,7 @@ def build_markdown(summary: dict[str, Any]) -> str:
     return "\n".join([
         "# Secure ICS IDS: Project Evidence", "", f"Generated (UTC): {summary['generated_at']}", "",
         "## Alert Summary", "", f"The local alert artifact contains **{alerts['total']}** JSON alert event(s).", "",
+        f"Excluded {len(summary['rejected'])} malformed record(s). See the companion JSON for line numbers, byte offsets and hashes.", "",
         markdown_table(["Rule ID", "Sensor", "Severity", "Count"], alerts["by_rule"]), "",
         "## Model Evidence", "", markdown_table(["Model", "Metric file", "Held-out accuracy", "Feature count", "Classes"], model_rows), "",
         "## Recent Alert Evidence", "", markdown_table(["Timestamp", "Sensor", "Rule ID", "Severity", "Scenario"], recent or [["No local alerts found", "-", "-", "-", "-"]]), "",
@@ -88,10 +76,12 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("reports/project-evidence.md"))
     parser.add_argument("--json-output", type=Path, default=Path("reports/project-evidence.json"))
     args = parser.parse_args()
-    alerts = load_alerts(args.alerts)
+    rejected = []
+    alerts = read_json_lines(args.alerts, rejected)
     counts = Counter((str(alert.get("rule_id", "unknown")), str(alert.get("sensor", "unknown")), str(alert.get("severity", "unknown"))) for alert in alerts)
     summary: dict[str, Any] = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "rejected": rejected,
         "alerts": {"source": str(args.alerts), "total": len(alerts), "by_rule": [[rule_id, sensor, severity, count] for (rule_id, sensor, severity), count in sorted(counts.items())], "by_sensor": dict(sorted(Counter(str(alert.get("sensor", "unknown")) for alert in alerts).items())), "by_severity": dict(sorted(Counter(str(alert.get("severity", "unknown")) for alert in alerts).items())), "recent": list(reversed(alerts[-10:]))},
         "models": {"MQTT classifier": metric_summary(args.mqtt_metrics), "DNP3 classifier": metric_summary(args.dnp3_metrics)},
     }

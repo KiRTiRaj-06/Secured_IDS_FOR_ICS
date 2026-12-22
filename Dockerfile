@@ -5,8 +5,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip==26.3.1 && pip install --no-cache-dir -r requirements.txt
 COPY src ./ics_ids
-COPY config ./config
+COPY scenarios ./scenarios
+COPY config/attack-mapping.json config/ids-policy.json ./config/
+USER 10001:10001
 
 CMD ["python", "-m", "ics_ids.simulator"]

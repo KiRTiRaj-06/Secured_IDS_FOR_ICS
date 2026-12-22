@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from uuid import uuid4
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,10 +17,14 @@ def alert_from_suricata(event: dict[str, Any]) -> dict[str, Any] | None:
     severity = int(signature.get("severity", 3))
     return {
         "schema_version": 1,
+        "event_id": uuid4().hex,
         "timestamp": event.get("timestamp", datetime.now(timezone.utc).isoformat()),
         "sensor": "suricata",
         "source": event.get("src_ip"),
         "destination": event.get("dest_ip"),
+        "source_port": event.get("src_port"),
+        "destination_port": event.get("dest_port"),
+        "transport": event.get("proto"),
         "protocol": event.get("app_proto") or event.get("proto"),
         "rule_id": f"SURICATA-{signature.get('signature_id', 'unknown')}",
         "severity": "high" if severity == 1 else "medium" if severity == 2 else "low",
@@ -57,10 +62,13 @@ def alert_from_dnp3_control(event: dict[str, Any], authorized_sources: set[str])
         return None
     return {
         "schema_version": 1,
+        "event_id": uuid4().hex,
         "timestamp": event.get("ts", datetime.now(timezone.utc).isoformat()),
         "sensor": "zeek-icsnpp-dnp3",
         "source": source,
         "destination": destination,
+        "source_port": event.get("id.orig_p") or event.get("source_p"),
+        "destination_port": event.get("id.resp_p") or event.get("destination_p"),
         "protocol": "DNP3",
         "scenario": "unauthorized_command",
         "rule_id": "OT-DNP3-UNAUTHORIZED-SOURCE-001",
@@ -97,7 +105,7 @@ def main() -> None:
     parser.add_argument("--suricata", type=Path)
     parser.add_argument("--dnp3-control", type=Path)
     parser.add_argument("--authorized-sources", default="", help="comma-separated allowed DNP3 control source IPs")
-    parser.add_argument("--alerts", type=Path, default=Path("output/alerts.jsonl"))
+    parser.add_argument("--alerts", type=Path, default=Path("output/offline/network-alerts.jsonl"))
     args = parser.parse_args()
     authorized = {item.strip() for item in args.authorized_sources.split(",") if item.strip()}
     findings: list[dict[str, Any]] = []

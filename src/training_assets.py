@@ -14,9 +14,17 @@ ASSETS = (
 PRIMARY_ASSET = ASSETS[0]['asset_id']
 ASSET_BY_ID = {item['asset_id']: item for item in ASSETS}
 
+# Shared group 30 variation 6 double-precision points. A negative marker
+# denotes an update in progress. Positive values contain UTC milliseconds.
+SAMPLE_TIME_INDEX = 6
+SESSION_INDEX = 7
+
 
 def asset_id(event):
-    return event.get('asset_id') or PRIMARY_ASSET
+    identifier = event.get('asset_id')
+    if identifier is None or identifier == '':
+        return PRIMARY_ASSET
+    return identifier if isinstance(identifier, str) else None
 
 
 def stream_key(event):

@@ -1,34 +1,126 @@
 services:
   mosquitto:
-    image: eclipse-mosquitto:2
-    command: ["mosquitto", "-c", "/mosquitto-no-auth.conf"]
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    image: eclipse-mosquitto:2@sha256:38c0da4f2ef84284d47b3b3eeea1cb3bdeabe81ee10caf0cd5c5ff61ee3ea408
+    command: ["mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]
     volumes:
-      - ./config/mosquitto.conf:/mosquitto-no-auth.conf:ro
-    networks:
-      - ot-lab
+      - ./config/mosquitto-secure.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./config/mqtt/internal.acl:/mosquitto/config/internal.acl:ro
+      - mqtt-mosquitto:/run/mqtt:ro
+    depends_on:
+      mqtt-identity:
+        condition: service_completed_successfully
+    networks: [ot-lab, mqtt-export]
     healthcheck:
-      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -t healthcheck -C 1 -W 1 >/dev/null 2>&1 || test $$? -eq 27"]
+      test: ["CMD-SHELL", "kill -0 1 && grep -q ':22B3 ' /proc/net/tcp"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 12
+
+  packet-ml:
+    build: .
+    profiles: ["dnp3-live"]
+    command: ["python", "-m", "ics_ids.live_packet_ml"]
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    environment:
+      ALERT_SOCKET: /run/lab-alerts/collector.sock
+      MQTT_TLS_DIR: /run/mqtt
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    volumes:
+      - alert-channel:/run/lab-alerts:ro
+      - mqtt-detector:/run/mqtt:ro
+      - ./models:/models:ro
+      - ./output/captures:/captures:ro
+      - ./output/health/packet-ml:/health
+    networks: [ot-lab]
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      alert-store:
+        condition: service_healthy
+      capture-dnp3:
+        condition: service_started
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+
+  dnp3-passive:
+    build: .
+    profiles: ["dnp3-live"]
+    command: ["python", "-m", "ics_ids.live_dnp3_passive"]
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    environment:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    network_mode: none
+    read_only: true
+    volumes:
+      - ./models:/models:ro
+      - ./output/captures:/captures:ro
+      - ./output/health/dnp3-passive:/health
+    depends_on:
+      capture-dnp3:
+        condition: service_started
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
 
   detector:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build: .
     command: ["python", "-m", "ics_ids.detector"]
     environment:
+      ALERT_SOCKET: /run/lab-alerts/collector.sock
+      MODEL_SHA256: ${MODEL_SHA256:-}
+      MQTT_TLS_DIR: /run/mqtt
       MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
-      MQTT_TOPIC: ot/lab/telemetry
+      MQTT_PORT: "8883"
+      MQTT_TOPIC: "ot/lab/telemetry/+"
       ALERT_PATH: /var/log/ics-ids/alerts.jsonl
       MODEL_PATH: /models/random-forest.joblib
+      FLOW_DIRECTORY: /var/log/ics-ids/flow/live
+      DETECTOR_STATUS_PATH: /detector-health/status.json
+      EXPECT_FIELD: ${EXPECT_FIELD:-0}
+      RATE_LIMIT_MESSAGES: ${RATE_LIMIT_MESSAGES:-10}
+      RATE_WINDOW_SECONDS: ${RATE_WINDOW_SECONDS:-2.0}
       IDS_POLICY_PATH: /app/config/ids-policy.json
       MANIFEST_PATH: /data/manifests
     volumes:
-      - ./output:/var/log/ics-ids
-      - ./models:/models
+      - alert-channel:/run/lab-alerts:ro
+      - mqtt-detector:/run/mqtt:ro
+      - ./output/health/detector:/detector-health
+      - ./output:/var/log/ics-ids:ro
+      - ./models:/models:ro
       - ./reports:/reports
       - ./data:/data
     depends_on:
+      alert-store:
+        condition: service_healthy
       mosquitto:
         condition: service_healthy
     networks:
@@ -36,12 +128,22 @@ services:
     restart: unless-stopped
 
   gateway:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build: .
     command: ["python", "-m", "ics_ids.gateway"]
     environment:
+      MQTT_TLS_DIR: /run/mqtt
       MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
-      MQTT_TOPIC: ot/lab/telemetry
+      MQTT_PORT: "8883"
+      MQTT_TOPIC: "ot/lab/telemetry/gateway"
       DNP3_HOST: ${DNP3_HOST:-dnp3-outstation}
       DNP3_PORT: ${DNP3_PORT:-20000}
       DNP3_MASTER_ADDRESS: ${DNP3_MASTER_ADDRESS:-2}
@@ -50,6 +152,7 @@ services:
       DNP3_PROVIDER: ${DNP3_PROVIDER:-unsupported}
       EVENT_PATH: /var/log/ics-ids/events.jsonl
     volumes:
+      - mqtt-gateway:/run/mqtt:ro
       - ./output:/var/log/ics-ids
     depends_on:
       mosquitto:
@@ -59,18 +162,34 @@ services:
     profiles: ["dnp3"]
 
   simulator:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build: .
     command: ["python", "-m", "ics_ids.simulator"]
     environment:
+      MQTT_TLS_DIR: /run/mqtt
       MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
-      MQTT_TOPIC: ot/lab/telemetry
+      MQTT_PORT: "8883"
+      MQTT_TOPIC: "ot/lab/telemetry/simulated"
       SCENARIO: ${SCENARIO:-benign}
-      RUN_ID: ${RUN_ID:-local-demo}
+      RUN_ID: ${RUN_ID:-}
+      MANIFEST_PATH: /manifests
+      LAB_REVISION: ${LAB_REVISION:-}
+      RATE_LIMIT_MESSAGES: ${RATE_LIMIT_MESSAGES:-10}
+      RATE_WINDOW_SECONDS: ${RATE_WINDOW_SECONDS:-2.0}
       PUBLISH_INTERVAL: ${PUBLISH_INTERVAL:-1.0}
       MAX_MESSAGES: ${MAX_MESSAGES:-0}
       EVENT_PATH: /var/log/ics-ids/events.jsonl
     volumes:
+      - mqtt-simulator:/run/mqtt:ro
+      - ./data/manifests:/manifests
       - ./output:/var/log/ics-ids
     depends_on:
       mosquitto:
@@ -80,88 +199,152 @@ services:
     profiles: ["sim"]
 
   process-simulator:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build: .
     command: ["python", "-m", "ics_ids.process_simulator"]
     environment:
+      MQTT_TLS_DIR: /run/mqtt
       MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
-      MQTT_TOPIC: ot/lab/telemetry
+      MQTT_PORT: "8883"
+      MQTT_TOPIC: "ot/lab/telemetry/process"
       COMMAND_TOPIC: ot/lab/command
       PUBLISH_INTERVAL: ${PROCESS_INTERVAL:-1.0}
       PLANT_STATE_PATH: /plant/state.json
+      ALERT_SOCKET: /run/lab-alerts/collector.sock
     volumes:
+      - alert-channel:/run/lab-alerts:ro
+      - mqtt-process:/run/mqtt:ro
       - plant-state:/plant
     depends_on:
+      alert-store:
+        condition: service_healthy
       mosquitto:
         condition: service_healthy
     networks:
       - ot-lab
+    restart: unless-stopped
     profiles: ["live"]
 
   hmi:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build: .
     command: ["python", "-m", "ics_ids.hmi_server"]
     environment:
+      DASHBOARD_VIEWER_PASSWORD: ${DASHBOARD_VIEWER_PASSWORD:-}
+      DASHBOARD_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-}
+      LAB_HMI_PORT: ${HMI_HOST_PORT:-8090}
+      LAB_IDS_PORT: ${IDS_DASHBOARD_PORT:-8092}
+      LAB_HTTPS: "1"
+      MQTT_TLS_DIR: /run/mqtt
       MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
-      MQTT_TOPIC: ot/lab/telemetry
+      MQTT_PORT: "8883"
+      MQTT_TOPIC: "ot/lab/telemetry/+"
       COMMAND_TOPIC: ot/lab/command
       HMI_PORT: "8080"
       ALERT_PATH: /var/log/ics-ids/alerts.jsonl
-    ports:
-      - "127.0.0.1:${HMI_HOST_PORT:-8090}:8080"
     depends_on:
       mosquitto:
         condition: service_healthy
+    sysctls:
+      net.ipv4.ip_forward: '0'
     networks:
       - ot-lab
       - hmi-local
     volumes:
-      - ./output:/var/log/ics-ids
+      - mqtt-hmi:/run/mqtt:ro
+      - ./output:/var/log/ics-ids:ro
+      - ./output/flow/live:/var/log/ics-ids/flow
+    restart: unless-stopped
     profiles: ["live"]
 
   it-ot-gateway:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build: .
     command: ["python", "-m", "ics_ids.it_ot_gateway"]
     environment:
+      ALERT_SOCKET: /run/lab-alerts/collector.sock
+      LAB_TRUSTED_PROXY: enterprise-proxy
+      LAB_HTTPS: "1"
+      MQTT_TLS_DIR: /run/mqtt
       MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
-      MQTT_TOPIC: ot/lab/telemetry
+      MQTT_PORT: "8883"
+      MQTT_TOPIC: "ot/lab/telemetry/historian"
       GATEWAY_HOST: 0.0.0.0
       GATEWAY_PORT: "8080"
       ALERT_PATH: /var/log/ics-ids/alerts.jsonl
-      JWT_SECRET: ${JWT_SECRET:-}
       DASHBOARD_VIEWER_USER: ${DASHBOARD_VIEWER_USER:-viewer}
       DASHBOARD_VIEWER_PASSWORD: ${DASHBOARD_VIEWER_PASSWORD:-}
       DASHBOARD_ADMIN_USER: ${DASHBOARD_ADMIN_USER:-admin}
       DASHBOARD_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-}
-    ports:
-      - "127.0.0.1:${REMOTE_DASHBOARD_PORT:-8091}:8080"
     depends_on:
+      alert-store:
+        condition: service_healthy
       mosquitto:
         condition: service_healthy
+    sysctls:
+      net.ipv4.ip_forward: '0'
     networks:
-      - ot-lab
+      - mqtt-export
       - hmi-edge
     volumes:
-      - ./output:/var/log/ics-ids
+      - alert-channel:/run/lab-alerts:ro
+      - mqtt-enterprise:/run/mqtt:ro
+      - ./output/flow/live:/var/log/ics-ids/flow
     restart: unless-stopped
     profiles: ["live"]
 
   ids-dashboard:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build: .
     command: ["python", "-m", "ics_ids.ids_dashboard"]
     environment:
+      LAB_HMI_PORT: ${HMI_HOST_PORT:-8090}
+      LAB_IDS_PORT: ${IDS_DASHBOARD_PORT:-8092}
+      LAB_HTTPS: "1"
       DASHBOARD_VIEWER_USER: ${DASHBOARD_VIEWER_USER:-viewer}
       DASHBOARD_VIEWER_PASSWORD: ${DASHBOARD_VIEWER_PASSWORD:-}
       DASHBOARD_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-}
+      FLOW_DIRECTORY: /var/log/ics-ids/flow/live
+      SENSOR_HEALTH_DIRECTORY: /var/log/ics-ids/health/live
       WAZUH_INDEXER_URL: ${WAZUH_INDEXER_URL:-}
       WAZUH_INDEXER_USER: ${WAZUH_INDEXER_USER:-}
       WAZUH_INDEXER_PASSWORD: ${WAZUH_INDEXER_PASSWORD:-}
       WAZUH_CA_FILE: ${WAZUH_CA_FILE:-}
+      WAZUH_INDEXER_TLS_NAME: ${WAZUH_INDEXER_TLS_NAME:-}
+      WAZUH_INDEXER_CERT_SHA256: ${WAZUH_INDEXER_CERT_SHA256:-}
       WAZUH_ALERT_INDEX: ${WAZUH_ALERT_INDEX:-wazuh-alerts-*}
-    ports:
-      - "127.0.0.1:${IDS_DASHBOARD_PORT:-8092}:8080"
     volumes:
       - ./output:/var/log/ics-ids:ro
       - ./reports:/reports
@@ -172,16 +355,23 @@ services:
     restart: unless-stopped
 
   suricata-live:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
     build: ./config/suricata
     image: ics-ids-suricata:et-open
-    command: ["--runmode", "single", "--set", "default-rule-path=/opt/et-open", "--set", "app-layer.protocols.dnp3.enabled=yes", "-i", "eth0", "-s", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
+    command: ["--runmode", "single", "--set", "outputs.0.fast.enabled=no", "--set", "outputs.5.stats.enabled=no", "--set", "outputs.1.eve-log.filename=eve-%Y-%m-%d-%H-%M.json", "--set", "outputs.1.eve-log.rotate-interval=minute", "--set", "default-rule-path=/opt/et-open", "--set", "app-layer.protocols.dnp3.enabled=yes", "-i", "eth0", "-s", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
+    mem_limit: 768m
+    pids_limit: 128
     network_mode: "service:mosquitto"
     cap_add:
       - NET_ADMIN
       - NET_RAW
     volumes:
       - ./config/suricata/local.rules:/rules/local.rules:ro
-      - ./output/suricata-live:/logs
+      - ./output/suricata-live/rolling:/logs
     depends_on:
       mosquitto:
         condition: service_healthy
@@ -189,17 +379,31 @@ services:
     profiles: ["nids"]
 
   sensor-follower:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build: .
     command: ["python", "-m", "ics_ids.tail_sensor_logs"]
     environment:
+      ALERT_SOCKET: /run/lab-alerts/collector.sock
+      SURICATA_ROLLING: '1'
       SURICATA_EVE_PATH: /sensors/eve.json
       ALERT_PATH: /var/log/ics-ids/alerts.jsonl
       SENSOR_POLL_SECONDS: "0.5"
-      SENSOR_HEARTBEAT_PATH: /var/log/ics-ids/health/mqtt-follower.json
+      SENSOR_HEARTBEAT_PATH: /health/mqtt-follower.json
     volumes:
-      - ./output/suricata-live:/sensors:ro
-      - ./output:/var/log/ics-ids
+      - alert-channel:/run/lab-alerts:ro
+      - ./output/suricata-live/rolling:/sensors
+      - ./output/health/live:/health
     depends_on:
+      alert-store:
+        condition: service_healthy
       suricata-live:
         condition: service_started
     networks:
@@ -208,15 +412,22 @@ services:
     profiles: ["nids"]
 
   suricata-dmz-live:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
     build: ./config/suricata
     image: ics-ids-suricata:et-open
     # The gateway has both OT and edge interfaces; eth0 alone may miss HTTP.
-    command: ["--runmode", "single", "--set", "default-rule-path=/opt/et-open", "--pcap=any", "-s", "/rules/dmz.rules", "--init-errors-fatal", "-l", "/logs"]
+    command: ["--runmode", "single", "--set", "outputs.0.fast.enabled=no", "--set", "outputs.5.stats.enabled=no", "--set", "outputs.1.eve-log.filename=eve-%Y-%m-%d-%H-%M.json", "--set", "outputs.1.eve-log.rotate-interval=minute", "--set", "default-rule-path=/opt/et-open", "--pcap=any", "-s", "/rules/dmz.rules", "--init-errors-fatal", "-l", "/logs"]
+    mem_limit: 768m
+    pids_limit: 128
     network_mode: "service:it-ot-gateway"
     cap_add: [NET_ADMIN, NET_RAW]
     volumes:
       - ./config/suricata/dmz.rules:/rules/dmz.rules:ro
-      - ./output/suricata-dmz-live:/logs
+      - ./output/suricata-dmz-live/rolling:/logs
     depends_on:
       it-ot-gateway:
         condition: service_started
@@ -224,18 +435,32 @@ services:
     profiles: ["nids"]
 
   dmz-sensor-follower:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build: .
     command: ["python", "-m", "ics_ids.tail_sensor_logs"]
     environment:
+      ALERT_SOCKET: /run/lab-alerts/collector.sock
+      SURICATA_ROLLING: '1'
       SURICATA_EVE_PATH: /sensors/eve.json
       ALERT_PATH: /var/log/ics-ids/alerts.jsonl
       SENSOR_POLL_SECONDS: "0.5"
-      SENSOR_HEARTBEAT_PATH: /var/log/ics-ids/health/dmz-follower.json
+      SENSOR_HEARTBEAT_PATH: /health/dmz-follower.json
       SENSOR_NAME: suricata-dmz
     volumes:
-      - ./output/suricata-dmz-live:/sensors:ro
-      - ./output:/var/log/ics-ids
+      - alert-channel:/run/lab-alerts:ro
+      - ./output/suricata-dmz-live/rolling:/sensors
+      - ./output/health/live:/health
     depends_on:
+      alert-store:
+        condition: service_healthy
       suricata-dmz-live:
         condition: service_started
     networks: [hmi-local]
@@ -243,6 +468,15 @@ services:
     profiles: ["nids"]
 
   dnp3-outstation:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build:
       context: .
       dockerfile: Dockerfile.dnp3
@@ -258,39 +492,63 @@ services:
       - plant-state:/plant:ro
     networks:
       - field-lab
+    restart: unless-stopped
     profiles: ["dnp3-live"]
 
   dnp3-tap:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build: .
     command: ["python", "-m", "ics_ids.tcp_relay"]
     environment:
+      ALERT_SOCKET: /run/lab-alerts/collector.sock
       RELAY_LISTEN_PORT: "20000"
       RELAY_UPSTREAM_HOST: dnp3-outstation
       RELAY_UPSTREAM_PORT: "20000"
       AUTHORIZED_DNP3_CLIENT_HOST: dnp3-live-gateway
       ALERT_PATH: /var/log/ics-ids/alerts.jsonl
     depends_on:
+      alert-store:
+        condition: service_healthy
       dnp3-outstation:
         condition: service_started
+    sysctls:
+      net.ipv4.ip_forward: '0'
     networks:
-      - ot-lab
-      - field-lab
+      field-master:
+        interface_name: eth0
+      field-lab:
+        interface_name: eth1
     volumes:
-      - ./output:/var/log/ics-ids
+      - alert-channel:/run/lab-alerts:ro
     restart: unless-stopped
     profiles: ["dnp3-live", "nids"]
 
   suricata-dnp3-live:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
     build: ./config/suricata
     image: ics-ids-suricata:et-open
-    command: ["--runmode", "single", "--set", "default-rule-path=/opt/et-open", "--set", "app-layer.protocols.dnp3.enabled=yes", "-i", "eth0", "-s", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
+    command: ["--runmode", "single", "--set", "outputs.0.fast.enabled=no", "--set", "outputs.5.stats.enabled=no", "--set", "outputs.1.eve-log.filename=eve-%Y-%m-%d-%H-%M.json", "--set", "outputs.1.eve-log.rotate-interval=minute", "--set", "default-rule-path=/opt/et-open", "--set", "app-layer.protocols.dnp3.enabled=yes", "-i", "eth0", "-s", "/rules/local.rules", "--init-errors-fatal", "-l", "/logs"]
+    mem_limit: 768m
+    pids_limit: 128
     network_mode: "service:dnp3-tap"
     cap_add:
       - NET_ADMIN
       - NET_RAW
     volumes:
       - ./config/suricata/local.rules:/rules/local.rules:ro
-      - ./output/suricata-dnp3-live:/logs
+      - ./output/suricata-dnp3-live/rolling:/logs
     depends_on:
       dnp3-tap:
         condition: service_started
@@ -298,17 +556,31 @@ services:
     profiles: ["dnp3-live", "nids"]
 
   dnp3-sensor-follower:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build: .
     command: ["python", "-m", "ics_ids.tail_sensor_logs"]
     environment:
+      ALERT_SOCKET: /run/lab-alerts/collector.sock
+      SURICATA_ROLLING: '1'
       SURICATA_EVE_PATH: /sensors/eve.json
       ALERT_PATH: /var/log/ics-ids/alerts.jsonl
       SENSOR_POLL_SECONDS: "0.5"
-      SENSOR_HEARTBEAT_PATH: /var/log/ics-ids/health/dnp3-follower.json
+      SENSOR_HEARTBEAT_PATH: /health/dnp3-follower.json
     volumes:
-      - ./output/suricata-dnp3-live:/sensors:ro
-      - ./output:/var/log/ics-ids
+      - alert-channel:/run/lab-alerts:ro
+      - ./output/suricata-dnp3-live/rolling:/sensors
+      - ./output/health/live:/health
     depends_on:
+      alert-store:
+        condition: service_healthy
       suricata-dnp3-live:
         condition: service_started
     networks:
@@ -317,6 +589,15 @@ services:
     profiles: ["dnp3-live", "nids"]
 
   dnp3-live-gateway:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build:
       context: .
       dockerfile: Dockerfile.dnp3
@@ -328,35 +609,53 @@ services:
       DNP3_MASTER_ADDRESS: "2"
       DNP3_OUTSTATION_ADDRESS: "1"
       DNP3_POLL_INTERVAL: "3.0"
-      MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
-      MQTT_TOPIC: ot/lab/telemetry
     depends_on:
       dnp3-tap:
         condition: service_started
     volumes:
       - historian-data:/historian
-      - ./output:/var/log/ics-ids
+      - ./output/flow/live:/var/log/ics-ids/flow
     networks:
-      - ot-lab
+      - field-master
+    restart: unless-stopped
     profiles: ["dnp3-live"]
 
   site-historian:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
     build:
       context: .
       dockerfile: Dockerfile.dnp3
     command: ["python", "-m", "ics_ids.site_historian"]
     environment:
+      MQTT_TLS_DIR: /run/mqtt
       MQTT_HOST: mosquitto
-      MQTT_TOPIC: ot/lab/telemetry
+      MQTT_PORT: "8883"
+      MQTT_TOPIC: "ot/lab/telemetry/historian"
+    depends_on:
+      mosquitto:
+        condition: service_healthy
     volumes:
+      - mqtt-historian:/run/mqtt:ro
       - historian-data:/historian
-      - ./output:/var/log/ics-ids
+      - ./output/flow/live:/var/log/ics-ids/flow
     networks: [ot-lab]
     restart: unless-stopped
     profiles: ["dnp3-live"]
 
   dnp3-rogue-master:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
     build:
       context: .
       dockerfile: Dockerfile.dnp3
@@ -371,6 +670,11 @@ services:
     profiles: ["dnp3-attack"]
 
   enterprise-proxy:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
     image: caddy:2-alpine
     profiles: ["live"]
     ports:
@@ -379,14 +683,22 @@ services:
     sysctls:
       net.ipv4.ip_forward: "0"
     volumes:
+      - alert-channel:/run/lab-alerts:ro
       - ./config/enterprise.Caddyfile:/etc/caddy/Caddyfile:ro
       - enterprise-tls:/data
-      - ./output:/lab-output
     depends_on:
-      - it-ot-gateway
+      alert-store:
+        condition: service_healthy
+      it-ot-gateway:
+        condition: service_started
     restart: unless-stopped
 
   enterprise-viewer-trust:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
     image: caddy:2-alpine
     profiles: ["live"]
     network_mode: none
@@ -403,6 +715,11 @@ services:
       - enterprise-viewer-trust:/trust
 
   it-client:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
     image: python:3.12-slim
     profiles: ["live"]
     command: ["python", "/checks/enterprise_viewer.py"]
@@ -421,6 +738,11 @@ services:
     cap_drop: [ALL]
 
   capture-dnp3:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
     build:
       context: .
       dockerfile: Dockerfile.capture
@@ -429,20 +751,32 @@ services:
     cap_add: [NET_RAW, NET_ADMIN]
     volumes:
       - ./output/captures:/captures
-    profiles: ["evidence"]
+    restart: unless-stopped
+    profiles: ["evidence", "dnp3-live"]
 
   capture-mqtt:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
     build:
       context: .
       dockerfile: Dockerfile.capture
     network_mode: service:mosquitto
-    command: ["-i", "any", "-n", "-s", "0", "-U", "-C", "5", "-W", "4", "-w", "/captures/mqtt.pcap", "tcp", "port", "1883"]
+    command: ["-i", "any", "-n", "-s", "0", "-U", "-C", "5", "-W", "4", "-w", "/captures/mqtt.pcap", "tcp", "port", "8883"]
     cap_add: [NET_RAW, NET_ADMIN]
     volumes:
       - ./output/captures:/captures
+    restart: unless-stopped
     profiles: ["evidence"]
 
   capture-dmz:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
     build:
       context: .
       dockerfile: Dockerfile.capture
@@ -452,9 +786,130 @@ services:
     cap_add: [NET_RAW, NET_ADMIN]
     volumes:
       - ./output/captures:/captures
+    restart: unless-stopped
     profiles: ["evidence"]
 
+  mqtt-identity:
+    build: ./config/mqtt
+    image: ics-ids-mqtt-identity:local
+    entrypoint: [sh, /setup.sh]
+    network_mode: none
+    volumes:
+      - ./config/mqtt/initialize-tls.sh:/setup.sh:ro
+      - mqtt-ca:/authority
+      - alert-channel:/alert-channel
+      - mqtt-mosquitto:/identities/mosquitto
+      - mqtt-detector:/identities/detector
+      - mqtt-hmi:/identities/hmi
+      - mqtt-process:/identities/process
+      - mqtt-historian:/identities/historian
+      - mqtt-simulator:/identities/simulator
+      - mqtt-gateway:/identities/gateway
+      - mqtt-enterprise:/identities/enterprise
+      - mqtt-bridge:/identities/bridge
+      - plant-state:/plant
+      - historian-data:/historian
+
+  model-trainer:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
+    build: .
+    profiles: [tools]
+    network_mode: none
+    environment:
+      RATE_LIMIT_MESSAGES: ${RATE_LIMIT_MESSAGES:-10}
+      RATE_WINDOW_SECONDS: ${RATE_WINDOW_SECONDS:-2.0}
+    volumes:
+      - ./output:/var/log/ics-ids:ro
+      - ./output/offline:/offline
+      - ./models:/models
+      - ./reports:/reports
+      - ./data:/data
+
+  local-web:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    image: caddy:2-alpine
+    profiles: [live]
+    ports:
+      - "127.0.0.1:${HMI_HOST_PORT:-8090}:8090"
+      - "127.0.0.1:${IDS_DASHBOARD_PORT:-8092}:8092"
+    networks: [hmi-local]
+    volumes:
+      - ./config/local.Caddyfile:/etc/caddy/Caddyfile:ro
+      - enterprise-tls:/data
+    depends_on:
+      - hmi
+      - ids-dashboard
+      - enterprise-proxy
+    restart: unless-stopped
+
+  detector-validation:
+    profiles: ["live"]
+    build: .
+    command: ["python", "-m", "ics_ids.detector_validation"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    init: true
+    tmpfs: [/tmp]
+    environment:
+      ALERT_SOCKET: /run/lab-alerts/collector.sock
+      DETECTOR_STATUS_PATH: /tmp/validation/status.json
+    volumes:
+      - alert-channel:/run/lab-alerts:ro
+      - ./output:/evidence:ro
+      - ./output/detector-checks/requests:/requests:ro
+      - ./output/detector-checks/results:/results
+    depends_on:
+      alert-store:
+        condition: service_healthy
+    restart: unless-stopped
+
+  alert-store:
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+    build: .
+    command: ["python", "-m", "ics_ids.alert_store"]
+    user: "0:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    init: true
+    network_mode: none
+    volumes:
+      - alert-channel:/run/lab-alerts
+      - ./output:/var/log/ics-ids
+    depends_on:
+      mqtt-identity:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/lab-alerts/collector.sock"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
 networks:
+  field-master:
+    internal: true
+  mqtt-export:
+    internal: true
   enterprise-it:
     internal: true
   field-lab:
@@ -471,3 +926,14 @@ volumes:
   enterprise-viewer-trust:
   historian-data:
   plant-state:
+  mqtt-ca:
+  mqtt-mosquitto:
+  mqtt-detector:
+  mqtt-hmi:
+  mqtt-process:
+  mqtt-historian:
+  mqtt-simulator:
+  mqtt-gateway:
+  mqtt-enterprise:
+  mqtt-bridge:
+  alert-channel:

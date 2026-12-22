@@ -1,92 +1,68 @@
-# Live Demonstration Runbook
+# BridgeWatch demonstration
 
-Run from PowerShell in the project directory. This demo uses simulated
-equipment and local-only web views.
+Use the [current launch procedure](../README.md#run-the-live-demo) and [experiment protocol](experiments.md). Archive prior evidence before restarting any rotating capture service. The live demo requires Docker Desktop's Linux engine, the local certificates, and distinct viewer and administrator credentials. Sessions are revocable HTTP-only cookies. No JWT secret is needed.
 
-## Before presenting
+## Five-minute walkthrough
 
-1. Copy `.env.example` to `.env` if needed. Set a random `JWT_SECRET` and
-   distinct viewer/admin passwords of at least 12 characters.
-2. Confirm Docker Desktop is running and the Wazuh agent can read the project's
-   `output/alerts.jsonl` on the configured shared path.
-3. Start the full lab:
+1. **Explain the paths.** A simulated tank, pump and reservoir share an outstation. A polling master writes observations into SQLite. A separate service forwards them over mutually authenticated MQTT. The HMI can operate the simulated tank. The enterprise gateway only receives historian telemetry. The relay enforces access and the detector observes.
+2. **Follow a measurement.** Open the operator HMI and BridgeWatch Live flow. Compare the tank, pump and reservoir observation ages and process progress. Show the two comparisons for one trace. The direct reference comes from the same simulator. A common upstream fault can corrupt both paths.
+3. **Inspect one finding.** Open Detections. Show the event ID, rule, process sequence, value and timestamp. Explain the difference between an out-of-range observation and conflicting values for the same sample. Missing references remain unavailable. A value change or duplicate does not establish intent.
+4. **Show enterprise visibility.** Open the enterprise viewer. Explain sample age versus receipt age. A delayed historian batch belongs to delivery history. The most recent accepted observation remains visible with a warning if it expires. The API records snapshots when polled and may skip traces.
+5. **Show passive evidence.** Use Packets to view a local classic PCAP. Play, pause, change speed and reset the timeline. The browser only displays frames. Transport ports provide a service hint. For application metadata, use Look up receipts. Show an archived DNP3 signature as an observation of a request and keep any relay rejection separate.
+6. **Show SIEM evidence.** In Live flow, expand Confirmed Wazuh documents. Check one Python and one Suricata event against their local IDs and rule IDs. The reader checks up to 50 recent group documents in 24 hours. No match means unverified. Preserve the indexer document ID and UTC time before rotation. The manager template is [config/wazuh/local_rules.xml](../config/wazuh/local_rules.xml). Filter Discover with `rule.groups: ics_ids` and `data.rule_id`. The older XML outside the repository overlaps these IDs and should stay separate.
+7. **Present measured results.** Open [the synthetic comparison](evidence-2026-12-16/results.json). Discuss which observations were missed, how repeated synthetic patterns limit generalization and why a real field session needs independent labeling. Keep the two CSV classifiers separate from the telemetry model.
 
-   ```powershell
-   docker compose --profile live --profile dnp3-live --profile nids up -d --build
-   ```
+## Architecture
 
-4. Open the demo console at `http://127.0.0.1:8090/demo`, the operator HMI at
-   `http://127.0.0.1:8090/`, and the authenticated remote-view dashboard at
-   `http://127.0.0.1:8091/`.
-
-## Suggested presentation (5–8 minutes)
-
-1. Show [`purdue-flow.svg`](purdue-flow.svg). Explain the tank and soft PLC at
-   Levels 0/1, broker/HMI/sensor at Level 2, DNP3 polling at Level 3, gateway at
-   Level 3.5, and local-only dashboard at Levels 4/5.
-2. Show a normal tank reading on the HMI. Toggle the inlet or pump once and
-   point out that this control affects only the simulated process.
-3. Show the demo console packet animation and the DNP3 analog input. Explain
-   that the DNP3 master polls the software outstation and republishes the
-   reading as telemetry.
-4. Sign into the remote dashboard as the configured viewer. Point out the
-   same readings, role label, and read-only path. Admin is also read-only.
-5. Explain Point 1: Suricata observes live MQTT and DNP3 traffic, including
-   DNP3 function-code signatures; Zeek/ICSNPP also parses offline PCAPs. Run
-   `scripts/run-live-attack.ps1 -Scenario dnp3-cold` to show the cold-restart
-   request signature. The alert confirms observation, not a successful restart.
-6. If the DNP3 profiles are running, demonstrate the allowlist alert with the
-   lab-only client. It connects to the relay but sends no DNP3 request:
-
-   ```powershell
-   docker compose --profile dnp3-attack run --rm dnp3-rogue-master
-   ```
-
-7. In Wazuh Discover, select `wazuh-alerts-*`, set a recent time range, and use
-   one query at a time:
-
-   ```text
-   rule.groups: ics_ids
-   data.sensor: suricata
-   data.sensor: "dnp3-tap"
-   data.sensor: "it-ot-gateway"
-   ```
-
-   Explain that the sensor/gateway writes curated JSONL events, the Wazuh agent
-   forwards them, and Wazuh displays/correlates them.
-
-## Optional: DNP3 machine-learning demonstration
-
-After showing a live signature alert, show how the separate DNP3 Random Forest
-model classifies previously recorded dataset flows. From PowerShell in the
-project directory, set the dataset directory and run:
-
-```powershell
-$dnp3 = 'D:\Program_FILes\Minor_Pro_S7\again\ids-ics-project\DNP3_Intrusion_Detection_Dataset_Final\Training_Testing_Balanced_CSV_Files\Custom_DNP3_Parser'
-docker compose run --rm -v "${dnp3}:/dataset:ro" detector python -m ics_ids.score_dnp3_flows --input /dataset/Custom_DNP3_Parser_Testing_Balanced.csv --model /models/dnp3-random-forest.joblib --alerts /var/log/ics-ids/alerts.jsonl --limit 100
+```mermaid
+flowchart LR
+  subgraph Plant["Simulated plant"]
+    P["Tank, pump and reservoir"]
+    O["One DNP3 outstation"]
+    P -->|Shared snapshot| O
+  end
+  subgraph OT["Operations"]
+    T["Restricted TCP relay"]
+    M["Polling master"]
+    H["SQLite historian and publisher"]
+    B["Mosquitto 8883"]
+    U["Operator HMI"]
+    M <-->|field-master| T
+    T <-->|field-lab| O
+    M -->|Commit| H
+    H -->|MQTT with mutual TLS| B
+    P -->|Reference| B
+    B -->|Telemetry| U
+    U -->|Command topic| B
+    B -->|Simulated command| P
+  end
+  subgraph Monitor["Monitoring and investigation"]
+    S["Suricata and packet capture"]
+    D["Python detector"]
+    A["Local JSONL"]
+    W["Wazuh agent, manager and indexer"]
+    I["BridgeWatch"]
+    B -->|Telemetry| D
+    H -. Commit receipts .-> D
+    T -.-> S
+    B -.-> S
+    D --> A
+    S --> A
+    A --> W
+    W -. Read only .-> I
+    A --> I
+    D -. Heartbeat .-> I
+  end
+  subgraph View["Read-only enterprise path"]
+    G["DMZ telemetry gateway"]
+    X["HTTPS proxy"]
+    V["Local enterprise viewer"]
+    B -->|Historian topic only| G
+    G --> X --> V
+    G -.-> S
+  end
 ```
 
-This requires the dataset at that path and the already trained model at
-`models/dnp3-random-forest.joblib`. It scores up to 100 CSV rows and writes
-alerts for non-NORMAL predictions. In Wazuh Discover, search:
+The levels are logical roles within a local lab. The relay, master and outstation use private field networks. The historian shares a database volume with the master. The browser is outside the OT network. The two direct subscribers are the HMI and the detector, alongside the read-only gateway on its dedicated broker network. Zeek/ICSNPP processes saved captures offline.
 
-```text
-data.sensor: "dnp3-ml" AND data.rule_id: "OT-DNP3-ML-001"
-```
-
-Expand a result to explain `data.evidence.predicted_label`,
-`data.evidence.confidence`, and `data.evidence.flow_row`. Explain that this is
-offline dataset scoring: it does not launch a DNP3 attack or score the live
-request above. Together, the live signatures and offline ML show complementary
-parts of the hybrid IDS; they are not evidence that both examined one event.
-
-## Claims to keep precise
-
-- All process equipment is simulated; the Purdue levels are a logical mapping
-  onto a laptop-based Docker lab.
-- The dashboard is bound to loopback and is not accessible remotely over the
-  internet. Level 5 is a presentation tier only.
-- Live dataset-model scoring of packet captures is not implemented. MQTT/DNP3
-  Random Forest models score offline datasets; Suricata supplies live DNP3
-  function-code signatures, while Zeek can parse offline PCAPs.
-- The NIDS observes traffic and does not block it or send control commands.
+For the shared snapshot, paired analog indices 0 through 5 carry the three values and process counters. Indices 6 and 7 carry UTC milliseconds and session ID, using group 30 variation 6. The [pinned library example](https://pypi.org/project/dnp3-python/0.2.3b3/) shows that group with indices 0 through 9. Confirm precision, cache timing and marker consistency on the running lab before claiming measured cross-channel detection.

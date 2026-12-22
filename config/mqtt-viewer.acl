@@ -1,5 +1,5 @@
 user telemetry-import
-topic write ot/lab/telemetry
+topic write ot/lab/telemetry/historian
 
 user enterprise-viewer
-topic read ot/lab/telemetry
+topic read ot/lab/telemetry/historian

@@ -12,6 +12,8 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
+from .mqtt_security import configure_tls
+
 from .dnp3_adapter import create_client
 
 STOP = False
@@ -34,6 +36,7 @@ def main() -> None:
     event_path = Path(os.getenv("EVENT_PATH", "output/events.jsonl"))
     client = create_client()
     publisher = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="dnp3-mqtt-gateway")
+    configure_tls(publisher)
     publisher.connect(mqtt_host, mqtt_port, keepalive=30)
     publisher.loop_start()
     sequence = 0

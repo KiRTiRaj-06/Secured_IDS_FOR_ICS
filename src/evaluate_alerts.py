@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from .evidence import attributed_run, read_json_lines
 from collections import Counter
 from pathlib import Path
 
@@ -17,6 +18,7 @@ def load_json(path: Path) -> dict[str, object]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run-id", required=True)
     parser.add_argument("--scenario", required=True, type=Path)
     parser.add_argument("--alerts", required=True, type=Path)
     parser.add_argument("--output", type=Path, default=Path("reports/scenario-evaluation.json"))
@@ -24,14 +26,15 @@ def main() -> None:
     scenario = load_json(args.scenario)
     expected = set(scenario.get("expected_rules", []))
     counts: Counter[str] = Counter()
-    with args.alerts.open(encoding="utf-8") as stream:
-        for line in stream:
-            if line.strip():
-                alert = json.loads(line)
-                if isinstance(alert, dict) and isinstance(alert.get("rule_id"), str):
-                    counts[alert["rule_id"]] += 1
+    rejected = []
+    if not args.run_id.strip() or "expected_rules" not in scenario:
+        raise ValueError("Require a run identifier and a scenario with explicit expectations")
+    for alert in read_json_lines(args.alerts, rejected):
+        if attributed_run(alert) == args.run_id and isinstance(alert.get("rule_id"), str):
+            counts[alert["rule_id"]] += 1
     observed = set(counts)
     result = {
+        "run_id": args.run_id, "rejected": rejected,
         "scenario": scenario.get("id"),
         "expected_rules": sorted(expected),
         "observed_rule_counts": dict(sorted(counts.items())),

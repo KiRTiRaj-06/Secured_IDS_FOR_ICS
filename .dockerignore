@@ -1,0 +1,11 @@
+**
+!requirements.txt
+!src/
+!src/**
+src/**/__pycache__/
+src/**/*.py[cod]
+!config/
+!config/attack-mapping.json
+!config/ids-policy.json
+!scenarios/
+!scenarios/*.json

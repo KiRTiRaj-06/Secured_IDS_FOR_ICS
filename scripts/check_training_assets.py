@@ -1,5 +1,6 @@
 """Check logical PLC isolation and teaching-signal boundaries without networking."""
 import importlib
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,9 @@ class TrainingAssetsChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'FLOW_DIRECTORY': folder}):
             for i, asset in enumerate(ASSETS):
                 event = {'source': 'dnp3-outstation', 'asset_id': asset['asset_id'],
+                         'process_session': 9, 'process_sequence': 1,
+                         'sample_time': datetime.now(timezone.utc).isoformat(),
+                         'timestamp': datetime.now(timezone.utc).isoformat(),
                          'point': asset['point'], 'value': 40+i, 'sequence': 1, 'trace_id': 'test:'+str(i)}
                 packet = SimpleNamespace(payload=json.dumps(event).encode())
                 hmi.on_message(None, None, packet)
@@ -44,17 +48,29 @@ class TrainingAssetsChecks(unittest.TestCase):
             'IDS_POLICY_PATH': str(ROOT / 'config/ids-policy.json'),
             'MODEL_PATH': str(Path(folder)/'absent.joblib')}):
             detector = importlib.import_module('src.detector')
-            detector.ALERT_PATH = Path(folder) / 'alerts.jsonl'
-            with patch('builtins.print'):
+            path = Path(folder) / 'alerts.jsonl'
+            with patch('builtins.print'), patch.object(detector, 'ALERT_PATH', path), patch.object(detector, 'JOURNAL', Path(folder)/'decisions.jsonl'):
                 for asset in ASSETS:
                     event = {'source': 'test', 'run_id': 'isolation-test', 'asset_id': asset['asset_id'],
-                             'point': 'tank_level_pct', 'value': 125, 'sequence': 1}
+                             'timestamp': datetime.now(timezone.utc).isoformat(), 'point': asset['point'], 'value': 125, 'sequence': 1}
                     detector.on_message(None, None, SimpleNamespace(payload=json.dumps(event).encode()))
-            alerts = [json.loads(line) for line in detector.ALERT_PATH.read_text().splitlines()]
+            alerts = [json.loads(line) for line in path.read_text().splitlines()]
             ranges = [a for a in alerts if a['rule_id'] == 'OT-RANGE-001']
             self.assertEqual({a['asset_id'] for a in ranges}, set(ASSET_BY_ID))
             self.assertFalse(any(a['rule_id'] == 'OT-REPLAY-001' for a in alerts))
             self.assertEqual(len(incident_summary(ranges)), 3)
+
+    def test_secured_telemetry_binds_source_to_the_topic(self):
+        from src.mqtt_security import telemetry
+
+        event = {"source": "dnp3-outstation", "asset_id": "PLC-T01", "value": 42, "sequence": 1, "point": "tank_level_pct"}
+        packet = json.dumps(event).encode()
+        with patch.dict(os.environ, {"MQTT_TLS_DIR": "/run/mqtt"}):
+            self.assertEqual(telemetry(packet, "ot/lab/telemetry/historian"), event)
+            with self.assertRaises(ValueError):
+                telemetry(packet, "ot/lab/telemetry/simulated")
+            with self.assertRaises(ValueError):
+                telemetry(json.dumps({**event, "asset_id": []}).encode(), "ot/lab/telemetry/historian")
 
     def test_scenario_target_is_allowlisted(self):
         controller = ScenarioController()

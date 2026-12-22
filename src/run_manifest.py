@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,6 +17,8 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path(os.getenv("MANIFEST_PATH", "data/manifests")))
     parser.add_argument("--notes", default="")
     args = parser.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", args.run_id):
+        raise SystemExit("Invalid run ID")
     manifest = {
         "schema_version": 1,
         "run_id": args.run_id,
@@ -34,7 +37,8 @@ def main() -> None:
     destination = args.output / f"{args.run_id}.json"
     if destination.exists():
         raise SystemExit(f"Manifest already exists: {destination}")
-    destination.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    with destination.open("x", encoding="utf-8") as stream:
+        json.dump(manifest, stream, indent=2)
     print(destination)
 
 

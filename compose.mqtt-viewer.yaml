@@ -5,6 +5,10 @@ services:
       - ./config/mqtt-viewer.conf:/mosquitto/config/mosquitto.conf:ro
       - ./config/mqtt-viewer.acl:/mosquitto/config/viewer.acl:ro
       - ./.secrets/mqtt-viewer.psk:/mosquitto/config/viewer.psk:ro
+      - mqtt-bridge:/run/mqtt:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
     networks:
       enterprise-it:
         interface_name: eth0

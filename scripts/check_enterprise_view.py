@@ -16,7 +16,7 @@ def main():
     def request(path, payload=None):
         req = urllib.request.Request("https://enterprise-proxy:8443" + path,
                                      data=json.dumps(payload).encode() if payload else None,
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": "application/json", "Origin": "https://enterprise-proxy:8443"})
         try:
             with session.open(req, timeout=5) as resp:
                 return resp.status, json.load(resp)

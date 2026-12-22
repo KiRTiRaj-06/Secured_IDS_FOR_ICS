@@ -19,7 +19,7 @@ def poll():
     credentials = json.dumps({'username': os.environ['DASHBOARD_VIEWER_USER'],
                               'password': os.environ['DASHBOARD_VIEWER_PASSWORD']}).encode()
     login = urllib.request.Request(BASE + '/api/login', data=credentials,
-                                   headers={'Content-Type': 'application/json'})
+                                   headers={'Content-Type': 'application/json', 'Origin': BASE})
     with session.open(login, timeout=5) as response:
         if json.load(response).get('role') != 'viewer':
             raise ValueError('Viewer role required')

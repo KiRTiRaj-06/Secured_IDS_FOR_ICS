@@ -1,0 +1,427 @@
+[
+  {
+    "id": "IT-01",
+    "domain": "Enterprise and DMZ",
+    "title": "Credential guessing at the enterprise gateway",
+    "control": "Enterprise gateway",
+    "status": "Configured",
+    "evidence": "Review the failed sign-ins for one source and check the account and timing against expected operator activity.",
+    "rules": [
+      "OT-DASH-AUTH-BRUTEFORCE-001"
+    ],
+    "priority": true,
+    "wazuh": {
+      "OT-DASH-AUTH-BRUTEFORCE-001": [
+        "100531"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "IT-04",
+    "domain": "Enterprise and DMZ",
+    "title": "Attempted access to restricted DMZ routes",
+    "control": "Enterprise proxy",
+    "status": "Configured",
+    "evidence": "Match the denied route and HTTP status to the proxy request ID. Verify the intended access with the operator.",
+    "rules": [
+      "OT-DMZ-ROUTE-DENIED-001"
+    ],
+    "priority": true,
+    "wazuh": {
+      "OT-DMZ-ROUTE-DENIED-001": [
+        "100539"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "DNP-01",
+    "domain": "DNP3 security",
+    "title": "Rogue master connection",
+    "control": "DNP3 relay",
+    "status": "Configured",
+    "evidence": "Match the peer address to the relay rejection and approved master inventory. This rule observes the connection attempt.",
+    "rules": [
+      "OT-DNP3-UNAUTHORIZED-SOURCE-001"
+    ],
+    "priority": true,
+    "wazuh": {
+      "OT-DNP3-UNAUTHORIZED-SOURCE-001": [
+        "100527"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "DNP-02",
+    "domain": "DNP3 security",
+    "title": "Unauthorized write to a field device",
+    "control": "Suricata",
+    "status": "Configured",
+    "evidence": "Match the decoded write request to the read-only policy. Check device records for any resulting change.",
+    "rules": [
+      "SURICATA-9000015"
+    ],
+    "priority": true,
+    "wazuh": {
+      "SURICATA-9000015": [
+        "100532"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "DNP-04",
+    "domain": "DNP3 security",
+    "title": "Unauthorized field operation",
+    "control": "Suricata",
+    "status": "Configured",
+    "evidence": "Review SELECT, OPERATE or direct-operation signatures alongside the master identity, response and process state.",
+    "rules": [
+      "SURICATA-9000016",
+      "SURICATA-9000017",
+      "SURICATA-9000018",
+      "SURICATA-9000019"
+    ],
+    "priority": true,
+    "wazuh": {
+      "SURICATA-9000016": [
+        "100532"
+      ],
+      "SURICATA-9000017": [
+        "100532"
+      ],
+      "SURICATA-9000018": [
+        "100532"
+      ],
+      "SURICATA-9000019": [
+        "100532"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "FDI-04",
+    "domain": "Process measurements",
+    "title": "False process measurement",
+    "control": "Telemetry rules",
+    "status": "Configured",
+    "evidence": "Compare the out-of-range reading with the point limits and an independent reading. A sensor fault can also exceed the limit.",
+    "rules": [
+      "OT-RANGE-001"
+    ],
+    "priority": true,
+    "wazuh": {
+      "OT-RANGE-001": [
+        "100501"
+      ]
+    },
+    "detector_check": true
+  },
+  {
+    "id": "REP-01",
+    "domain": "Replay and timing",
+    "title": "Replay of process telemetry",
+    "control": "Telemetry rules",
+    "status": "Configured",
+    "evidence": "Compare repeated sequences within the same session and check broker redelivery before attributing a replay.",
+    "rules": [
+      "OT-REPLAY-001"
+    ],
+    "priority": true,
+    "wazuh": {
+      "OT-REPLAY-001": [
+        "100503"
+      ]
+    },
+    "detector_check": true
+  },
+  {
+    "id": "MQTT-08",
+    "domain": "MQTT security",
+    "title": "Telemetry flooding",
+    "control": "Telemetry rules and Suricata",
+    "status": "Configured",
+    "evidence": "Review application message rate and network packet rate. Compare either alert with normal load, queue growth and delivery delays.",
+    "rules": [
+      "OT-FLOOD-001",
+      "SURICATA-9000022"
+    ],
+    "priority": true,
+    "wazuh": {
+      "OT-FLOOD-001": [
+        "100504"
+      ],
+      "SURICATA-9000022": [
+        "100534"
+      ]
+    },
+    "detector_check": true
+  },
+  {
+    "id": "DNP-05",
+    "domain": "DNP3 security",
+    "title": "Unauthorized device restart",
+    "control": "Suricata",
+    "status": "Configured",
+    "evidence": "Check the cold or warm restart request against the maintenance window. Verify any restart independently in device health records.",
+    "rules": [
+      "SURICATA-9000013",
+      "SURICATA-9000014"
+    ],
+    "priority": true,
+    "wazuh": {
+      "SURICATA-9000013": [
+        "100532"
+      ],
+      "SURICATA-9000014": [
+        "100532"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "AV-01",
+    "domain": "Availability",
+    "title": "Blocking field communications",
+    "control": "Field health",
+    "status": "Configured",
+    "evidence": "Compare loss of polling and fresh telemetry with link health, maintenance records and the time of recovery. Link loss has several possible causes.",
+    "rules": [
+      "OT-LINK-LOSS-001"
+    ],
+    "priority": true,
+    "wazuh": {
+      "OT-LINK-LOSS-001": [
+        "100536"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "FDI-05",
+    "domain": "Process measurements",
+    "title": "Sudden change in process value",
+    "control": "Telemetry rules",
+    "status": "Configured",
+    "evidence": "Compare the change between successive samples with the point policy and operator actions.",
+    "rules": [
+      "OT-RATE-001"
+    ],
+    "priority": false,
+    "wazuh": {
+      "OT-RATE-001": [
+        "100502"
+      ]
+    },
+    "detector_check": true
+  },
+  {
+    "id": "FDI-07",
+    "domain": "Process measurements",
+    "title": "Frozen field measurement",
+    "control": "Field health",
+    "status": "Configured",
+    "evidence": "Check whether polling continued while process sequence and sample time stopped advancing.",
+    "rules": [
+      "OT-STALE-001"
+    ],
+    "priority": false,
+    "wazuh": {
+      "OT-STALE-001": [
+        "100535"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "INT-01",
+    "domain": "Cross-protocol integrity",
+    "title": "Conflicting values for one process observation",
+    "control": "Integrity detector",
+    "status": "Configured",
+    "evidence": "Match the asset, process session, observation sequence and stage. Review the recorded reference and observed values.",
+    "rules": [
+      "OT-INTEGRITY-001"
+    ],
+    "priority": false,
+    "wazuh": {
+      "OT-INTEGRITY-001": [
+        "100540"
+      ]
+    },
+    "detector_check": true
+  },
+  {
+    "id": "REP-02",
+    "domain": "Replay and timing",
+    "title": "Delayed or uncertain telemetry",
+    "control": "Telemetry quality",
+    "status": "Configured",
+    "evidence": "Review source time, receipt time and session identity for clock skew or queued data.",
+    "rules": [
+      "OT-DELAYED-001"
+    ],
+    "priority": false,
+    "wazuh": {
+      "OT-DELAYED-001": [
+        "100541"
+      ]
+    },
+    "detector_check": true
+  },
+  {
+    "id": "MQTT-05",
+    "domain": "MQTT security",
+    "title": "Publish to a monitored command topic",
+    "control": "Suricata",
+    "status": "Configured",
+    "evidence": "Check the decoded topic and publisher authorization. Encrypted traffic needs independent broker evidence.",
+    "rules": [
+      "SURICATA-9000002",
+      "SURICATA-9000020"
+    ],
+    "priority": false,
+    "wazuh": {
+      "SURICATA-9000002": [
+        "100524"
+      ],
+      "SURICATA-9000020": [
+        "100533"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "IT-02",
+    "domain": "Enterprise and DMZ",
+    "title": "Excessive telemetry API traffic",
+    "control": "Enterprise gateway",
+    "status": "Configured",
+    "evidence": "Compare gateway rate-limit events and the client request history with expected use.",
+    "rules": [
+      "OT-DMZ-API-RATE-001"
+    ],
+    "priority": false,
+    "wazuh": {
+      "OT-DMZ-API-RATE-001": [
+        "100529"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "IT-03",
+    "domain": "Enterprise and DMZ",
+    "title": "Automated telemetry collection",
+    "control": "Enterprise gateway",
+    "status": "Configured",
+    "evidence": "Review the source, request frequency and normal dashboard refresh activity.",
+    "rules": [
+      "OT-DMZ-API-SCRAPING-001"
+    ],
+    "priority": false,
+    "wazuh": {
+      "OT-DMZ-API-SCRAPING-001": [
+        "100530"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "DNP-08",
+    "domain": "DNP3 security",
+    "title": "Unexpected application-stop request",
+    "control": "Suricata",
+    "status": "Configured",
+    "evidence": "Compare the decoded stop request with device health and maintenance records.",
+    "rules": [
+      "SURICATA-9000023"
+    ],
+    "priority": false,
+    "wazuh": {
+      "SURICATA-9000023": [
+        "100532"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "DNP-10",
+    "domain": "DNP3 security",
+    "title": "High DNP3 packet volume",
+    "control": "Suricata",
+    "status": "Configured",
+    "evidence": "Compare packet counts, capture loss and polling latency for the same interval.",
+    "rules": [
+      "SURICATA-9000021"
+    ],
+    "priority": false,
+    "wazuh": {
+      "SURICATA-9000021": [
+        "100534"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "IT-05",
+    "domain": "Enterprise and DMZ",
+    "title": "High boundary HTTP packet volume",
+    "control": "DMZ Suricata",
+    "status": "Configured",
+    "evidence": "Compare packet volume at the gateway with request counts and response latency.",
+    "rules": [
+      "SURICATA-9000030"
+    ],
+    "priority": false,
+    "wazuh": {
+      "SURICATA-9000030": [
+        "100538"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "HMI-03",
+    "domain": "HMI security",
+    "title": "Rejected process command",
+    "control": "Command audit",
+    "status": "Configured",
+    "evidence": "Review the rejection reason and operator activity. A rejected command can also indicate an input error.",
+    "rules": [
+      "OT-COMMAND-REJECTED"
+    ],
+    "priority": false,
+    "wazuh": {
+      "OT-COMMAND-REJECTED": [
+        "100542"
+      ]
+    },
+    "detector_check": false
+  },
+  {
+    "id": "HTTP-01",
+    "domain": "Experiment HTTP",
+    "title": "Unexpected receipt method or response",
+    "control": "Experiment Suricata",
+    "status": "Configured",
+    "evidence": "Check method and status for the same receipt URI, flow and transaction.",
+    "rules": [
+      "SURICATA-9000101",
+      "SURICATA-9000102"
+    ],
+    "priority": false,
+    "wazuh": {
+      "SURICATA-9000101": [
+        "100545"
+      ],
+      "SURICATA-9000102": [
+        "100546"
+      ]
+    },
+    "detector_check": false,
+    "http_check": true
+  }
+]

@@ -23,7 +23,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path, help="DNP3 Custom_DNP3_Parser CSV to score")
     parser.add_argument("--model", type=Path, default=Path("models/dnp3-random-forest.joblib"))
-    parser.add_argument("--alerts", type=Path, default=Path("output/alerts.jsonl"))
+    parser.add_argument("--alerts", type=Path, default=Path("output/offline/dnp3-alerts.jsonl"))
     parser.add_argument("--limit", type=int, default=0, help="Optional maximum number of rows to score")
     args = parser.parse_args()
 

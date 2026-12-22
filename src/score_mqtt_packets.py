@@ -15,7 +15,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path, help="MQTTset CSV to score")
     parser.add_argument("--model", type=Path, default=Path("models/mqtt-random-forest.joblib"))
-    parser.add_argument("--alerts", type=Path, default=Path("output/alerts.jsonl"))
+    parser.add_argument("--alerts", type=Path, default=Path("output/offline/mqtt-alerts.jsonl"))
     parser.add_argument("--limit", type=int, default=0, help="Optional maximum number of rows to score")
     args = parser.parse_args()
 
@@ -33,19 +33,25 @@ def main() -> None:
     predictions = pipeline.predict(feature_frame)
     probabilities = pipeline.predict_proba(feature_frame)
     classes = [str(label) for label in pipeline.named_steps["classifier"].classes_]
+    thresholds = bundle.get("metadata", {}).get("thresholds", {})
     alerts_written = 0
+    abstained = 0
     for index, (prediction, scores) in enumerate(zip(predictions, probabilities)):
         label = str(prediction)
         if label.lower() == "legitimate":
             continue
         confidence = float(max(scores))
+        threshold = thresholds.get(label)
+        if threshold is None or confidence < threshold:
+            abstained += 1
+            continue
         write_alert(
             args.alerts,
             sensor="mqtt-ml",
             rule_id="OT-MQTT-ML-001",
             severity="high" if confidence >= 0.9 else "medium",
             evidence={
-                "predicted_label": label,
+                "predicted_label": label, "validation_threshold": threshold,
                 "confidence": round(confidence, 6),
                 "packet_row": int(index),
                 "model_classes": classes,
@@ -55,6 +61,7 @@ def main() -> None:
         alerts_written += 1
     print(f"Scored rows: {len(frame)}")
     print(f"Non-legitimate MQTT alerts written: {alerts_written}")
+    print(f"Unclassified candidates: {abstained}")
     print(f"Alert file: {args.alerts}")
 
 

@@ -63,9 +63,14 @@ class DemoEvidence:
         with self.lock:
             if (self.state.get('baseline') or {}).get('status') == 'collecting':
                 raise RuntimeError('A baseline is already being recorded')
+            previous = self.state['baseline']
             self.state['baseline'] = dict(run_id='baseline-' + uuid4().hex[:12],
                 status='collecting', started_at=now, ends_at=now + 30, samples=[])
-            self.save()
+            try:
+                self.save()
+            except OSError:
+                self.state['baseline'] = previous
+                raise
             return self.snapshot()['baseline']
 
     def record(self, rates, scenario, now=None):
@@ -117,7 +122,7 @@ def incident_summary(alerts):
         else:
             signature = str(evidence.get('signature') or '').upper()
             point = 'DNP3 boundary' if 'DNP3' in signature else 'MQTT boundary' if 'MQTT' in signature else 'Other'
-        run_id = evidence.get('attack_run_id')
+        run_id = evidence.get('attack_run_id') or alert.get('run_id')
         stamp = epoch(alert.get('timestamp'))
         key = (point, sensor, rule, str(alert.get('source')), str(alert.get('destination')),
                str(alert.get('asset_id')), str(run_id), int((stamp or 0) // 60))

@@ -1,9 +1,14 @@
 """Record application observations; these receipts are not packet captures."""
 import json
 import os
+import threading
+from .alert_store import append_bounded
 from .training_assets import ASSET_BY_ID, asset_id, stage_key
 from datetime import datetime, timezone
 from pathlib import Path
+
+
+receipt_lock = threading.Lock()
 
 
 def receipt(stage, event):
@@ -14,23 +19,29 @@ def receipt(stage, event):
     stage = stage_key(stage, event)
     path = Path(os.getenv("FLOW_DIRECTORY", "/var/log/ics-ids/flow")) / f"{stage}.jsonl"
     row = {"observed_at": datetime.now(timezone.utc).isoformat(), "stage": stage,
-           **{key: event.get(key) for key in ("trace_id", "source", "value", "sequence", "process_sequence", "attack_run_id", "asset_id", "point")}}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(row, separators=(",", ":")) + "\n")
+           **{key: event.get(key) for key in ("trace_id", "source", "value", "sequence", "process_sequence",
+               "process_session", "timestamp", "sample_time", "run_id", "attack_run_id", "asset_id", "point")}}
+    line = json.dumps(row, separators=(",", ":")).encode() + b"\n"
+    with receipt_lock:
+        append_bounded(path, line, 8 * 1024**2)
 
 
 def latest_receipts():
     result = {}
     for path in Path(os.getenv("FLOW_DIRECTORY", "/var/log/ics-ids/flow")).glob("*.jsonl"):
-        with path.open("rb") as stream:
-            stream.seek(0, 2)
-            stream.seek(max(0, stream.tell() - 16384))
-            lines = stream.read().splitlines()
+        try:
+            with path.open("rb") as stream:
+                stream.seek(0, 2)
+                stream.seek(max(0, stream.tell() - 16384))
+                lines = stream.read(16384).splitlines()
+        except OSError:
+            continue
         for line in reversed(lines):
             try:
-                result[path.stem] = json.loads(line)
-                break
+                row = json.loads(line)
+                if isinstance(row, dict):
+                    result[path.stem] = row
+                    break
             except ValueError:
                 continue
     return result

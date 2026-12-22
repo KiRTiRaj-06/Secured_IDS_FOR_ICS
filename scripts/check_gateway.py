@@ -1,5 +1,6 @@
 """Local HTTP regression checks; no broker, containers, or process commands needed."""
 import importlib
+from datetime import datetime, timezone
 import json
 import os
 import sys
@@ -58,7 +59,9 @@ class GatewayChecks(unittest.TestCase):
                 with patch.object(gateway, 'receipt'):
                     gateway.record_mqtt(None, None, SimpleNamespace(payload=json.dumps({
                         'source': 'dnp3-outstation', 'value': 125, 'sequence': 7,
-                        'trace_id': 'test:7'}).encode()))
+                        'point': 'tank_level_pct', 'process_sequence': 7, 'process_session': 123,
+                        'sample_time': datetime.now(timezone.utc).isoformat(),
+                        'timestamp': datetime.now(timezone.utc).isoformat(), 'trace_id': 'test:7'}).encode()))
                     result = json.loads(request('/api/telemetry', cookie=cookie).read())
                     self.assertTrue(result['read_only'])
                     self.assertEqual(result['role'], 'viewer')
@@ -68,7 +71,8 @@ class GatewayChecks(unittest.TestCase):
                     result = json.loads(request('/api/telemetry', cookie=cookie).read())
                     self.assertFalse(result['telemetry']['dnp3-outstation']['fresh'])
                     gateway.record_mqtt(None, None, SimpleNamespace(payload=json.dumps({
-                        'source': 'process-simulator', 'value': 42}).encode()))
+                        'source': 'process-simulator', 'value': 42, 'point': 'tank_level_pct',
+                        'sequence': 9, 'timestamp': datetime.now(timezone.utc).isoformat()}).encode()))
                     self.assertNotIn('process-simulator', gateway.telemetry)
                 for _ in range(6):
                     response = request("/api/login", {"username": "wrong", "password": "wrong"})

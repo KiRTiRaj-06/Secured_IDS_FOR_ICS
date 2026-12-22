@@ -30,7 +30,7 @@ class ScenarioChecks(unittest.TestCase):
     def test_reject_cross_origin_and_bad_admin(self):
         class Fake:
             path = "/api/scenario/start"
-            authorized = lambda self: True
+            read_json = ids_dashboard.Handler.read_json
             send_json = lambda self, code, payload: setattr(self, 'result', (code, payload))
         old = ids_dashboard.ADMIN_PASSWORD
         ids_dashboard.ADMIN_PASSWORD = 'valid-admin-password'
@@ -45,7 +45,7 @@ class ScenarioChecks(unittest.TestCase):
                             'Content-Type': 'application/json', 'Content-Length': str(len(body))}
             fake.rfile = io.BytesIO(body)
             ids_dashboard.Handler.do_POST(fake)
-            self.assertEqual(fake.result[0], 403)
+            self.assertEqual(fake.result[0], 401)
         finally:
             ids_dashboard.ADMIN_PASSWORD = old
 

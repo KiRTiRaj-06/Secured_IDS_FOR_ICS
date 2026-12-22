@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attack Console · BridgeWatch Lab</title>
+  <link rel="stylesheet" href="/console.css">
+  <script src="/console.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="brand">
+      <svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true">
+        <path d="M20 2 36 11V29L20 38 4 29V11Z" fill="none" stroke="currentColor" stroke-width="2.5"/>
+        <path d="M8 22H14L18 12 22 28 26 18 28 22H32" fill="none" stroke="currentColor" stroke-width="2.5"/>
+      </svg>
+      <div><strong>BridgeWatch</strong><span>OT / IT LAB</span></div>
+    </div>
+    <nav hidden id="tabs" aria-label="Console">
+      <button aria-pressed="true" id="experiments-tab">Detector validation</button>
+      <button aria-pressed="false" id="catalogue-tab">Coverage catalogue</button>
+      <button aria-pressed="false" id="archive-tab">IDS recordings</button>
+    </nav>
+    <button id="logout" hidden>Sign out</button>
+  </header>
+
+  <main id="gate">
+    <div class="signin">
+      <div class="art" aria-hidden="true">
+        <svg viewBox="0 0 480 410" fill="none">
+          <defs>
+            <pattern id="mesh" width="24" height="24" patternUnits="userSpaceOnUse">
+              <path d="M0 24V0H24" stroke="#373633"/>
+            </pattern>
+            <linearGradient id="fade" x1="0" x2="1">
+              <stop stop-color="#a44827"/><stop offset=".56" stop-color="#ffbc78"/><stop offset="1" stop-color="#ff693f"/>
+            </linearGradient>
+          </defs>
+          <rect width="480" height="410" fill="url(#mesh)"/>
+          <g stroke="#655043">
+            <circle cx="240" cy="192" r="165"/><circle cx="240" cy="192" r="121"/>
+            <circle cx="240" cy="192" r="80"/><circle cx="240" cy="192" r="39"/>
+            <path d="M0 192H480M240 0V410M120 72L360 312M120 312L360 72" stroke-dasharray="4 6"/>
+          </g>
+          <path d="M240 27A165 165 0 0 1 405 192M240 313A121 121 0 0 1 119 192" stroke="#fd995d" stroke-width="2"/>
+          <path d="M0 192H78L98 177 108 210 119 192H146L161 155 174 226 196 192H210L229 106 247 275 266 150 286 192H312L320 209 333 178 344 192H480" stroke="url(#fade)" stroke-width="3"/>
+          <g fill="#ffad70"><circle cx="240" cy="27" r="5"/><circle cx="240" cy="313" r="5"/><circle cx="405" cy="192" r="5"/></g>
+        </svg>
+      </div>
+      <form id="login">
+        <div class="eyebrow">Operator access</div>
+        <h1>Attack Console</h1>
+        <p>Sign in to review scenarios and recorded lab evidence.</p>
+        <label for="password">Console password</label>
+        <input type="password" id="password" required autocomplete="current-password" maxlength="256">
+        <button class="primary" id="signin">Sign in <span aria-hidden="true">→</span></button>
+        <div id="login-error" role="alert"></div>
+      </form>
+    </div>
+  </main>
+
+  <main id="workspace" hidden>
+    <div class="intro">
+      <h1>Attack Console</h1>
+      <div class="identity">
+        <div><span>Docker network</span><strong id="network">—</strong></div>
+        <div><span>Container IPv4</span><strong id="ip">—</strong></div>
+        <button id="check" title="Refresh container identity">Refresh</button>
+      </div>
+    </div>
+    <p id="connection" role="status" hidden></p>
+    <div id="catalogue" hidden>
+      <aside>
+        <div class="eyebrow">Security domains</div>
+        <div id="domains"></div>
+      </aside>
+      <section class="library">
+        <div class="row">
+          <h2 id="heading">All scenarios</h2>
+          <output id="total"></output>
+        </div>
+        <div class="filters">
+          <input id="query" type="search" aria-label="Search catalogue" placeholder="Search ID, scenario, rule…">
+        </div>
+        <div id="cases" aria-label="Scenarios"></div>
+        <div id="no-results" hidden>No matching cases. <button id="clear">Clear search</button></div>
+      </section>
+      <section id="detail" aria-label="Selected scenario" hidden>
+        <div class="row"><code id="case-id"></code><span id="badge"></span></div>
+        <h2 id="case-title"></h2>
+        <dl>
+          <dt>Domain</dt><dd id="domain"></dd>
+          <dt>Control or sensor</dt><dd id="control"></dd>
+          <dt>IDS rule → Wazuh manager rule</dt><dd id="rule-ids"></dd>
+          <dt>Evidence to review</dt><dd id="evidence"></dd>
+        </dl>
+        <button id="validate-detector" hidden>Validate telemetry detector</button>
+        <button id="validate-relay" hidden>Check relay source allowlist</button>
+        <p id="validation-result" role="status"></p>
+      </section>
+    </div>
+    <section id="experiments" hidden>
+      <section class="experiment-card demo-check">
+        <span class="eyebrow">Synthetic events</span>
+        <h2>Wazuh delivery check</h2>
+        <p>Send one labeled test event through the alert collector. No plant traffic or control commands are generated.</p>
+        <div class="controls">
+          <label for="demo-case">Scenario</label>
+          <select id="demo-case"></select>
+          <button class="primary" id="demo-send" type="button">Send test event</button>
+          <button id="demo-refresh" type="button" hidden>Check again</button>
+        </div>
+        <p id="demo-local" role="status"></p>
+        <p id="demo-manager" role="status"></p>
+        <code id="demo-query"></code>
+      </section>
+      <div class="experiment-grid">
+        <section class="experiment-card">
+          <h2>MQTT detector validation</h2>
+          <p>Send one MQTT validation request from this console to the dedicated test broker. The isolated detector runs the selected fixture and confirms its alert in alerts.jsonl.</p>
+          <label for="mqtt-case">Scenario</label>
+          <select id="mqtt-case">
+            <option value="FDI-04">False-data / out-of-range detection</option>
+            <option value="REP-01">Telemetry replay detection</option>
+            <option value="MQTT-08">Telemetry flood / rate detection</option>
+          </select>
+          <button type="button" class="primary" id="mqtt-check">Run MQTT validation</button>
+          <p id="mqtt-result" role="status" aria-live="polite"></p>
+          <p class="hint">The MQTT message carries a fixture request. The simulated telemetry samples stay inside the detector worker.</p>
+          <p><a id="bridgewatch" target="_blank" rel="noopener noreferrer">Open BridgeWatch</a> and select experiment-net in Live packet map.</p>
+        </section>
+        <section class="experiment-card">
+          <h2>DNP3 connection validation</h2>
+          <p>One TCP connection to the dedicated relay on port 20000. The relay checks the source policy and closes the connection.</p>
+          <button type="button" id="relay-shortcut">Check relay source allowlist</button>
+          <p id="relay-result" role="status"></p>
+        </section>
+      </div>
+    </section>
+    <section id="recordings" hidden>
+      <h2>Saved IDS runs</h2>
+      <p>Earlier HTTP experiment reports remain available in the BridgeWatch Experiment evidence view.</p>
+      <div class="controls">
+        <select id="archive" aria-label="Saved run" disabled></select>
+        <button id="load" class="primary" disabled>Load recording</button>
+        <button id="refresh">Refresh</button>
+      </div>
+      <p id="archive-status" role="status"></p>
+      <div id="record" hidden>
+        <h2 id="timeline-title"></h2><p id="details"></p>
+        <div class="controls">
+          <button id="play" disabled>Play</button><button id="reset" disabled>Reset</button>
+          <label for="speed">Speed</label>
+          <select id="speed"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select>
+          <input type="range" aria-label="Timeline position" id="seek" min="0" max="0" step="0.001" value="0" disabled>
+          <output id="clock" for="seek"></output><span id="count"></span>
+        </div>
+        <p id="expected"></p><p id="observed"></p><p id="correlation"></p>
+        <div class="events">
+          <table><thead><tr><th>Elapsed</th><th>Source</th><th>Event / rule</th><th>Sensor</th></tr></thead>
+          <tbody id="events"></tbody></table>
+          <p id="empty"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

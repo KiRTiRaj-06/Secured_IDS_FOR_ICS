@@ -1,0 +1,30 @@
+%YAML 1.1
+---
+stats:
+  enabled: no
+classification-file: /dev/null
+reference-config-file: /dev/null
+threshold-file: /dev/null
+capture:
+  disable-offloading: false
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve-%Y-%m-%d.json
+      rotate-interval: day
+      types:
+        - alert
+        - http:
+            extended: yes
+af-packet:
+  - interface: eth0
+    disable-promisc: yes
+    threads: 1
+app-layer:
+  protocols:
+    http:
+      enabled: yes
+      libhtp:
+        default-config:
+          personality: IDS

@@ -1,5 +1,5 @@
 <!-- Add this localfile block inside the Wazuh agent's <ossec_config> element. -->
 <localfile>
-  <location>/var/log/ics-ids/alerts.jsonl</location>
+  <location>/var/log/ics-ids/alert.json</location>
   <log_format>json</log_format>
 </localfile>

@@ -16,6 +16,9 @@ from uuid import uuid4
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
+
+from .alerting import write_alert
+from .mqtt_security import configure_tls
 from .training_assets import ASSETS, training_signals
 
 
@@ -25,6 +28,7 @@ TELEMETRY_TOPIC = os.getenv("MQTT_TOPIC", "ot/lab/telemetry")
 COMMAND_TOPIC = os.getenv("COMMAND_TOPIC", "ot/lab/command")
 INTERVAL = float(os.getenv("PUBLISH_INTERVAL", "1.0"))
 RUN_ID = os.getenv("RUN_ID", "live-process-" + uuid4().hex[:8])
+PROCESS_SESSION = uuid4().int % (2**48 - 1) + 1
 STATE_PATH = Path(os.getenv("PLANT_STATE_PATH", "/plant/state.json"))
 
 
@@ -43,12 +47,14 @@ state_lock = Lock()
 def apply_command(payload: bytes) -> dict[str, object]:
     """Apply only explicit boolean HMI commands; reject everything else."""
     try:
+        if len(payload) > 1024:
+            raise ValueError('command too large')
         command = json.loads(payload)
         action = str(command["command"])
         value = command["value"]
         if action not in {"set_pump", "set_inlet"} or not isinstance(value, bool):
             raise ValueError("command must set pump or inlet to a boolean value")
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, RecursionError) as exc:
         return {"accepted": False, "reason": str(exc)}
 
     with state_lock:
@@ -69,7 +75,14 @@ def on_connect(client: mqtt.Client, _userdata: object, _flags: object, reason_co
 
 
 def on_message(_client: mqtt.Client, _userdata: object, packet: mqtt.MQTTMessage) -> None:
-    print(json.dumps({"command_result": apply_command(packet.payload)}), flush=True)
+    result = apply_command(packet.payload)
+    accepted = result["accepted"]
+    write_alert(Path(os.getenv("ALERT_PATH", "output/alerts.jsonl")),
+                sensor="process-command-audit", rule_id="OT-COMMAND-ACCEPTED" if accepted else "OT-COMMAND-REJECTED",
+                severity="info" if accepted else "medium",
+                evidence={key: result[key] for key in ("accepted", "command", "value", "reason") if key in result},
+                event={"run_id": RUN_ID, "source": "process-simulator", "protocol": "MQTT", "asset_id": "PLC-T01"})
+    print(json.dumps({"command_result": result}), flush=True)
 
 
 def next_telemetry() -> dict[str, object]:
@@ -82,6 +95,7 @@ def next_telemetry() -> dict[str, object]:
             "schema_version": 1,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "run_id": RUN_ID,
+            "process_session": PROCESS_SESSION,
             "asset_id": "PLC-T01",
             "asset_name": "Storage tank",
             "unit": "%",
@@ -103,6 +117,7 @@ def next_telemetry() -> dict[str, object]:
 
 def main() -> None:
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="ics-soft-plc")
+    configure_tls(client)
     client.on_connect = on_connect
     client.on_message = on_message
     client.connect(HOST, PORT, keepalive=30)

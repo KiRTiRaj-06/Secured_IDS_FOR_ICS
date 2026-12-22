@@ -11,11 +11,15 @@ import os
 import time
 from pathlib import Path
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from threading import Lock
 from typing import Any
 
 import paho.mqtt.client as mqtt
+
+from .mqtt_security import configure_tls, telemetry
+from .web_security import DemoHandler, Sessions, request_origin
+from .measurement import advances, quality
 from .flow_evidence import receipt, latest_receipts, correlated_receipts
 from .capture_metrics import meter
 from .training_assets import ASSETS, ASSET_BY_ID, asset_id, stream_key
@@ -28,7 +32,6 @@ COMMAND_TOPIC = os.getenv("COMMAND_TOPIC", "ot/lab/command")
 HTTP_HOST = os.getenv("HMI_HOST", "0.0.0.0")
 HTTP_PORT = int(os.getenv("HMI_PORT", "8080"))
 ALERT_PATH = os.getenv("ALERT_PATH", "/var/log/ics-ids/alerts.jsonl")
-latest: dict[str, Any] = {"connected": False, "message": "Waiting for process telemetry"}
 telemetry_by_source: dict[str, dict[str, Any]] = {}
 received_at: dict[str, float] = {}
 process_progress: dict[str, tuple[object, float]] = {}
@@ -40,42 +43,37 @@ mqtt_client: mqtt.Client | None = None
 def on_connect(client: mqtt.Client, _userdata: object, _flags: object, reason_code: object, _properties: object) -> None:
     if reason_code == 0:
         client.subscribe(TELEMETRY_TOPIC, qos=1)
-        with latest_lock:
-            latest["connected"] = True
 
 
 def on_message(_client: mqtt.Client, _userdata: object, packet: mqtt.MQTTMessage) -> None:
     try:
-        message = json.loads(packet.payload)
-        if isinstance(message, dict):
-            if asset_id(message) not in ASSET_BY_ID:
-                return
-            receipt("process-reference" if message.get('source') == 'process-simulator'
-                    else "L2-hmi-receive", message)
-            with latest_lock:
-                latest.clear()
-                latest.update(message)
-                latest["connected"] = True
-                source = stream_key(message)
-                telemetry_by_source[source] = {**message, "connected": True}
-                received_at[source] = time.monotonic()
-                if message.get('process_sequence') is not None and not message.get('attack_run_id'):
-                    seq = message['process_sequence']
-                    if seq != process_progress.get(source, (None, 0))[0]:
-                        process_progress[source] = (seq, time.monotonic())
-                if message.get("attack_run_id"):
-                    attack_observation.update(run_id=message["attack_run_id"], value=message.get("value"),
-                        sequence=message.get("sequence"), received_at=time.monotonic(), source=source)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+        message = telemetry(packet.payload, getattr(packet, "topic", None))
+    except ValueError:
+        return
+    publisher = message.get("source")
+    if publisher not in {"process-simulator", "dnp3-outstation", "simulated-outstation", "dnp3-gateway"}:
+        return
+    try:
+        receipt("process-reference" if publisher == "process-simulator" else "L2-hmi-receive", message)
+    except OSError:
         pass
+    with latest_lock:
+        source = stream_key(message)
+        received_at[source] = time.monotonic()
+        if advances(message, telemetry_by_source.get(source)):
+            telemetry_by_source[source] = {**message, "connected": True}
+            process_progress[source] = (message.get("process_sequence"), received_at[source])
+        if message.get("attack_run_id"):
+            attack_observation.update(run_id=message["attack_run_id"], value=message.get("value"),
+                sequence=message.get("sequence"), received_at=time.monotonic(), source=source)
 
 
-PAGE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ICS Lab HMI</title><style>
-:root{font-family:Arial,sans-serif;color:#16222a;background:#eef3f4}body{margin:0}.bar{background:#163b4a;color:#fff;padding:16px 24px;font-weight:700}.layout{max-width:920px;margin:28px auto;padding:0 20px;display:grid;gap:20px;grid-template-columns:1.1fr .9fr}.panel{background:#fff;border:1px solid #bfd0d5;padding:22px;border-radius:6px}.tank{height:280px;border:6px solid #245468;position:relative;background:#e8f0f1;overflow:hidden}.water{position:absolute;bottom:0;width:100%;background:#2d9c9c;transition:height .35s}.level{font-size:46px;font-weight:700;margin:12px 0}.status{color:#38624d;font-weight:700}.control{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;border-top:1px solid #d6e0e2;padding:14px 0}.control:first-of-type{border-top:0}.switch{padding:9px 14px;border:1px solid #245468;border-radius:4px;background:#fff;color:#163b4a;font-weight:700;cursor:pointer}.switch.active{background:#245468;color:#fff}.meta{color:#53666d;font-size:14px}@media(max-width:650px){.layout{grid-template-columns:1fr}.tank{height:220px}}</style></head>
-<body><div class="bar">ICS Lab HMI - Simulated Tank Process</div><main class="layout"><section class="panel"><div class="meta" id="connection">Connecting to simulator</div><div class="level" id="level">--%</div><div class="tank"><div class="water" id="water"></div></div><p class="meta" id="details">No telemetry received yet.</p></section><section class="panel"><h2>Operator Controls</h2><p class="meta">Commands apply only to the Docker lab process simulator.</p><div class="control"><span>Inlet valve</span><button class="switch" id="inlet" onclick="toggle('set_inlet','inlet')">Loading</button></div><div class="control"><span>Transfer pump</span><button class="switch" id="pump" onclick="toggle('set_pump','pump')">Loading</button></div><p class="status" id="result"></p></section></main><script>
-let process={};async function refresh(){try{const r=await fetch('/api/state');process=await r.json();const p=process.process_state||{};const level=Number(process.value);document.getElementById('connection').textContent=process.connected?'Live MQTT telemetry':'Waiting for process telemetry';document.getElementById('level').textContent=Number.isFinite(level)?level.toFixed(1)+'%':'--%';document.getElementById('water').style.height=(Number.isFinite(level)?level:0)+'%';document.getElementById('details').textContent='Sequence: '+(process.sequence??'--')+' | Updated: '+(process.timestamp??'--');button('inlet',!!p.inlet_open);button('pump',!!p.pump_enabled)}catch(e){document.getElementById('connection').textContent='HMI connection unavailable'}}function button(id,on){const b=document.getElementById(id);b.textContent=on?'ON':'OFF';b.classList.toggle('active',on)}async function toggle(command,id){const key=id==='inlet'?'inlet_open':'pump_enabled';const value=!(process.process_state||{})[key];const r=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command,value})});const answer=await r.json();document.getElementById('result').textContent=answer.accepted?'Command sent to soft PLC.':answer.reason}refresh();setInterval(refresh,1000);</script></body></html>"""
+ACCOUNTS = {
+    "viewer": os.getenv("DASHBOARD_VIEWER_PASSWORD", ""),
+    "operator": os.getenv("DASHBOARD_ADMIN_PASSWORD", ""),
+}
+SESSIONS = Sessions("ics_hmi")
+
 
 def recent_alerts(limit: int = 20) -> list[dict[str, Any]]:
     try:
@@ -96,88 +94,92 @@ def recent_alerts(limit: int = 20) -> list[dict[str, Any]]:
     return list(reversed(alerts[-limit:]))
 
 
-class Handler(BaseHTTPRequestHandler):
-    def send_json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
-        encoded = json.dumps(payload).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(encoded)))
-        self.end_headers()
-        self.wfile.write(encoded)
-
-    def do_GET(self) -> None:  # noqa: N802
-        if self.path == "/api/overview":
+class Handler(DemoHandler):
+    def do_GET(self):
+        pages = {"/": "hmi.html", "/plant": "training_plant.html", "/demo": "presentation.html"}
+        if self.path in pages:
+            self.send_page(pages[self.path])
+            return
+        role = SESSIONS.role(self.headers)
+        if role is None:
+            self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in to the operator HMI"})
+            return
+        if self.path == "/api/session":
+            self.send_json(HTTPStatus.OK, {"role": role})
+        elif self.path == "/api/state":
+            with latest_lock:
+                item = dict(telemetry_by_source.get("process-simulator", {}))
+                item["connected"] = quality(item, time.monotonic() - received_at.get("process-simulator", 0), limit=10)["fresh"]
+            self.send_json(HTTPStatus.OK, item)
+        elif self.path == "/api/overview":
             with latest_lock:
                 now = time.monotonic()
-                payload = {"telemetry": {
-                    source: {**item, "age_seconds": round(now - received_at.get(source, now), 1),
-                             "process_stalled": source in process_progress and now - process_progress[source][1] > 10,
-                             "fresh": now - received_at.get(source, 0) < 10}
-                    for source, item in telemetry_by_source.items()},
-                    "alerts": recent_alerts(), "receipts": latest_receipts(),
-                    "correlation": correlated_receipts(), "traffic": meter.sample(),
-                    "attack_observation": {**attack_observation,
-                        "seconds_since_injection": round(now - attack_observation.get("received_at", now), 1),
-                        "recent_injection": bool(attack_observation) and now - attack_observation["received_at"] < 2},
-                    "assets": ASSETS, "observation": "MQTT messages received at HMI"}
-            self.send_json(HTTPStatus.OK, payload)
-            return
-        if self.path == "/api/state":
-            with latest_lock:
-                self.send_json(HTTPStatus.OK, dict(telemetry_by_source.get("process-simulator", {"connected": False})))
-            return
-        if self.path == "/":
-            encoded = PAGE.encode("utf-8")
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(encoded)))
-            self.end_headers()
-            self.wfile.write(encoded)
-            return
-        if self.path == '/plant':
-            encoded = Path(__file__).with_name('training_plant.html').read_bytes()
-            self.send_response(HTTPStatus.OK)
-            self.send_header('Content-Type', 'text/html; charset=utf-8')
-            self.send_header('Content-Length', str(len(encoded)))
-            self.end_headers()
-            self.wfile.write(encoded)
-            return
-        if self.path == "/demo":
-            encoded = Path(__file__).with_name("presentation.html").read_bytes()
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(encoded)))
-            self.end_headers()
-            self.wfile.write(encoded)
-            return
-        self.send_error(HTTPStatus.NOT_FOUND)
+                streams = {}
+                for source, item in telemetry_by_source.items():
+                    progress_age = now - process_progress[source][1]
+                    state = quality(item, now - received_at[source], progress_age, limit=10)
+                    streams[source] = {**item, **state, "connected": state["fresh"],
+                                       "process_stalled": progress_age > 10}
+                observation = dict(attack_observation)
+            if observation:
+                elapsed = now - observation["received_at"]
+                observation.update(seconds_since_injection=round(elapsed, 1), recent_injection=elapsed < 2)
+            self.send_json(HTTPStatus.OK, {
+                "telemetry": streams, "alerts": recent_alerts(), "receipts": latest_receipts(),
+                "correlation": correlated_receipts(), "traffic": meter.sample(),
+                "attack_observation": observation, "assets": ASSETS,
+            })
+        else:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown endpoint"})
 
-    def do_POST(self) -> None:  # noqa: N802
-        if self.path != "/api/command":
-            self.send_error(HTTPStatus.NOT_FOUND)
+    def do_POST(self):
+        if self.path not in {"/api/login", "/api/logout", "/api/command"}:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown endpoint"})
+            return
+        if not request_origin(self.headers):
+            self.send_json(HTTPStatus.FORBIDDEN, {"error": "Same-origin JSON request required"})
             return
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 1024:
-                raise ValueError("command body is too large")
-            command = json.loads(self.rfile.read(size))
-            if not isinstance(command, dict) or command.get("command") not in {"set_pump", "set_inlet"} or not isinstance(command.get("value"), bool):
-                raise ValueError("invalid command")
-            assert mqtt_client is not None
-            result = mqtt_client.publish(COMMAND_TOPIC, json.dumps(command), qos=1)
+            body = self.read_json(1024)
+        except ValueError as exc:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        if self.path == "/api/login":
+            role = body.get("role")
+            result = SESSIONS.login(self.client_address[0], role, body.get("password"), ACCOUNTS)
+            if ACCOUNTS["viewer"] == ACCOUNTS["operator"]:
+                result = HTTPStatus.SERVICE_UNAVAILABLE
+            if result != HTTPStatus.OK:
+                message = "Too many attempts. Try again in one minute." if result == 429 else "Sign-in failed"
+                self.send_json(result, {"error": message})
+                return
+            self.send_json(HTTPStatus.OK, {"role": role}, SESSIONS.start(role))
+        elif self.path == "/api/logout":
+            self.send_json(HTTPStatus.OK, {}, SESSIONS.end(self.headers))
+        else:
+            role = SESSIONS.role(self.headers)
+            if role != "operator":
+                self.send_json(HTTPStatus.FORBIDDEN if role else HTTPStatus.UNAUTHORIZED,
+                               {"error": "Operator sign-in required"})
+                return
+            command, value = body.get("command"), body.get("value")
+            if command not in ("set_pump", "set_inlet") or type(value) is not bool:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid command"})
+                return
+            if mqtt_client is None or not mqtt_client.is_connected():
+                self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "MQTT broker unavailable"})
+                return
+            result = mqtt_client.publish(COMMAND_TOPIC, json.dumps({"command": command, "value": value}), qos=1)
             if result.rc != mqtt.MQTT_ERR_SUCCESS:
-                raise ValueError("MQTT publish failed")
+                self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "MQTT publish failed"})
+                return
             self.send_json(HTTPStatus.ACCEPTED, {"accepted": True})
-        except (AssertionError, ValueError, json.JSONDecodeError) as exc:
-            self.send_json(HTTPStatus.BAD_REQUEST, {"accepted": False, "reason": str(exc)})
-
-    def log_message(self, _format: str, *_args: object) -> None:
-        return
 
 
 def main() -> None:
     global mqtt_client
     mqtt_client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="ics-lab-hmi")
+    configure_tls(mqtt_client)
     mqtt_client.on_connect = on_connect
     mqtt_client.on_message = on_message
     mqtt_client.connect(HOST, PORT, keepalive=30)
